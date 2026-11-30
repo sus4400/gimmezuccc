@@ -180,6 +180,15 @@ class TestStockCurator(unittest.TestCase):
         self.assertIn("mpt_search_stock_media", names)
         self.assertIn("mpt_render_curated_video", names)
 
+    def test_ai_tag_filter_and_zero_key_sources_registered(self):
+        self.assertTrue(stock_curator._has_ai_tag(["ai generated", "coins"]))
+        self.assertTrue(stock_curator._has_ai_tag([], "Created with Midjourney"))
+        self.assertFalse(stock_curator._has_ai_tag(["finance", "office", "real"]))
+
+        sources = stock_curator.get_configured_stock_sources()
+        self.assertIn("openverse_photo", sources)
+        self.assertIn("wikimedia_video", sources)
+
 
 if __name__ == "__main__":
     unittest.main()
