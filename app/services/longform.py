@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import subprocess
 import tempfile
@@ -72,9 +73,11 @@ def _resolve_continuous_bgm(bgm_type: str, bgm_file: str) -> str | None:
         if resolved and os.path.isfile(resolved):
             return resolved
     if cleaned_type == "random":
-        chosen = bgm_service.get_random_bgm()
-        if chosen and os.path.isfile(chosen):
-            return chosen
+        candidates = bgm_service.list_bgm_files()
+        if candidates:
+            chosen = random.choice(candidates)
+            if chosen and os.path.isfile(chosen):
+                return chosen
     return None
 
 

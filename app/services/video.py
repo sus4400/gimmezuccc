@@ -470,8 +470,13 @@ def _write_videofile_with_codec_fallback(
                 )
 
     effective_codec = _get_effective_video_codec(codec)
+    codec_kwargs = dict(kwargs)
+    # MoviePy defaults to preset="medium", which libx264 accepts but AMD's
+    # h264_amf rejects with "Error setting option preset to value medium".
+    if effective_codec == "h264_amf" and "preset" not in codec_kwargs:
+        codec_kwargs["preset"] = "balanced"
     try:
-        clip.write_videofile(output_file, codec=effective_codec, **kwargs)
+        clip.write_videofile(output_file, codec=effective_codec, **codec_kwargs)
         return effective_codec
     except Exception as exc:
         if effective_codec == _DEFAULT_VIDEO_CODEC:
