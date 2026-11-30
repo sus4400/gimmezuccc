@@ -32,6 +32,7 @@ from app.models.workflow_schema import (  # noqa: E402
 from app.services import (  # noqa: E402
     bgm as bgm_service,
     cost_guard,
+    longform as longform_service,
     material_upload as material_upload_service,
     stock_curator,
     voice as voice_service,
@@ -178,6 +179,48 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "wait": {"type": "boolean", "default": False},
             },
             "required": ["session_id", "selected_ids", "video_subject", "video_script"],
+        },
+    },
+    {
+        "name": "mpt_stitch_chapters",
+        "description": (
+            "Losslessly stitch multiple rendered chapter MP4s (e.g. five 2-minute "
+            "chapters for a 10-minute 1080p YouTube video) into one final MP4 with "
+            "optional continuous background music (video stream is copied without "
+            "re-encoding) and auto-generated YouTube chapter timestamps."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chapters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "video_path": {"type": "string"},
+                        },
+                        "required": ["video_path"],
+                    },
+                    "description": "Ordered list of rendered chapter videos with optional titles for YouTube timestamps.",
+                },
+                "output_name": {
+                    "type": "string",
+                    "default": "longform_video",
+                },
+                "output_dir": {
+                    "type": "string",
+                    "description": "Optional target directory (defaults to storage/exports/longform/...).",
+                },
+                "bgm_type": {
+                    "type": "string",
+                    "enum": ["none", "random", "custom"],
+                    "default": "none",
+                },
+                "bgm_file": {"type": "string", "default": ""},
+                "bgm_volume": {"type": "number", "default": 0.12},
+            },
+            "required": ["chapters"],
         },
     },
     {
@@ -458,6 +501,16 @@ def call_tool(name: str, arguments: Mapping[str, Any] | None = None) -> dict[str
             "antigravity_curated_multistock",
             req,
             background=not bool(args.get("wait", False)),
+        )
+
+    if name == "mpt_stitch_chapters":
+        return longform_service.stitch_chapters(
+            chapters=list(args.get("chapters") or []),
+            output_name=str(args.get("output_name") or "longform_video"),
+            output_dir=args.get("output_dir"),
+            bgm_type=str(args.get("bgm_type") or "none"),
+            bgm_file=str(args.get("bgm_file") or ""),
+            bgm_volume=float(args.get("bgm_volume", 0.12)),
         )
 
     if name == "mpt_render_stock_video":

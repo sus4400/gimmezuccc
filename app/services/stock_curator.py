@@ -937,10 +937,11 @@ def load_curation_session(session_id: str) -> dict[str, Any] | None:
         return None
 
 
-def _download_stock_photo(url: str) -> str:
+def _download_stock_photo(url: str, *, max_long_edge: int = 2304) -> str:
+    """Download a stock photo and pre-scale oversized 4K/6K images for fast 1080p zoom."""
     cache_dir = _photo_cache_dir()
     digest = hashlib.md5(url.split("#", 1)[0].encode("utf-8")).hexdigest()
-    cached_jpg = cache_dir / f"img-{digest}.jpg"
+    cached_jpg = cache_dir / f"img-{digest}-{max_long_edge}.jpg"
     if cached_jpg.is_file() and cached_jpg.stat().st_size > 0:
         return str(cached_jpg)
 
@@ -971,9 +972,15 @@ def _download_stock_photo(url: str) -> str:
                     if total > _MAX_PHOTO_DOWNLOAD_BYTES:
                         raise ValueError("stock photo exceeds 30 MB limit")
                     fp.write(chunk)
-        # Validate and normalize to RGB JPEG via Pillow so MoviePy always decodes cleanly
+        # Validate, normalize to RGB, and cap long edge to ~1.2x 1080p (2304px) so
+        # Ken Burns zoom stays razor-sharp at 1080p while encoding 5-8x faster.
         with Image.open(temp_path) as img:
             rgb = ImageOps.exif_transpose(img).convert("RGB")
+            if max_long_edge > 0 and max(rgb.width, rgb.height) > max_long_edge:
+                rgb.thumbnail(
+                    (max_long_edge, max_long_edge),
+                    Image.Resampling.LANCZOS,
+                )
             norm_path = cache_dir / f".norm-{digest}-{uuid4().hex[:6]}.jpg"
             rgb.save(norm_path, format="JPEG", quality=92)
         os.replace(norm_path, cached_jpg)

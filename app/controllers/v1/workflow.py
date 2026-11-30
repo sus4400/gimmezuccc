@@ -15,7 +15,12 @@ from app.models.workflow_schema import (
     WorkflowRunRequest,
     WorkflowTemplate,
 )
-from app.services import cost_guard, stock_curator, workflow as workflow_service
+from app.services import (
+    cost_guard,
+    longform as longform_service,
+    stock_curator,
+    workflow as workflow_service,
+)
 from app.utils import utils
 
 router = new_router(dependencies=[Depends(base.verify_token)])
@@ -279,3 +284,33 @@ def render_curated_stock_session(
         status_code=status_code,
         content=utils.get_response(status_code, result),
     )
+
+
+@router.post(
+    "/workflows/stitch-chapters",
+    summary="Losslessly stitch rendered chapter MP4s into a long-form 1080p video",
+)
+def stitch_longform_chapters(request: Request, body: dict[str, Any] = Body(...)):
+    request_id = base.get_task_id(request)
+    try:
+        result = longform_service.stitch_chapters(
+            chapters=list(body.get("chapters") or []),
+            output_name=str(body.get("output_name") or "longform_video"),
+            output_dir=body.get("output_dir"),
+            bgm_type=str(body.get("bgm_type") or "none"),
+            bgm_file=str(body.get("bgm_file") or ""),
+            bgm_volume=float(body.get("bgm_volume", 0.12)),
+        )
+    except FileNotFoundError as exc:
+        raise HttpException(
+            task_id=request_id, status_code=404, message=str(exc)
+        ) from exc
+    except ValueError as exc:
+        raise HttpException(
+            task_id=request_id, status_code=400, message=str(exc)
+        ) from exc
+    except RuntimeError as exc:
+        raise HttpException(
+            task_id=request_id, status_code=500, message=str(exc)
+        ) from exc
+    return utils.get_response(200, result)

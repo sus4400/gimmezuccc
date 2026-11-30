@@ -2103,8 +2103,13 @@ def render_image_zoom_video(
                 dir=os.path.dirname(os.path.abspath(video_file)),
             )
             os.close(descriptor)
-            final_clip.write_videofile(
-                temp_path, fps=30, logger=None, ffmpeg_params=_BT709_FFMPEG_PARAMS
+            _write_videofile_with_codec_fallback(
+                final_clip,
+                temp_path,
+                codec=_get_configured_video_codec(),
+                fps=30,
+                logger=None,
+                ffmpeg_params=_BT709_FFMPEG_PARAMS,
             )
         finally:
             close_clip(final_clip)
