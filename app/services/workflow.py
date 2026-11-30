@@ -33,7 +33,13 @@ from app.models.workflow_schema import (
     WorkflowTemplate,
     validate_slug,
 )
-from app.services import cost_guard, state as sm, task as tm, webhook as webhook_service
+from app.services import (
+    cost_guard,
+    state as sm,
+    stock_curator,
+    task as tm,
+    webhook as webhook_service,
+)
 from app.utils import utils
 
 _STORE_LOCK = threading.RLock()
@@ -194,6 +200,32 @@ def _starter_templates() -> list[WorkflowTemplate]:
                 "bgm_type": "random",
                 "bgm_volume": 0.2,
                 "subtitle_enabled": True,
+                "video_count": 1,
+            },
+            steps=_default_pipeline_steps(enable_export=False),
+            created_at=now,
+            updated_at=now,
+        ),
+        WorkflowTemplate(
+            id="antigravity_curated_multistock",
+            name="Antigravity Curated Multi-Stock (Videos + Photos, Free)",
+            description=(
+                "Searches all configured real stock video & photo platforms "
+                "(Pixabay, Pexels, Coverr) in parallel, lets Antigravity visually "
+                "inspect contact sheets, and renders only approved clips in order."
+            ),
+            cost_policy="free_only",
+            max_runs_per_day=50,
+            max_items_per_run=3,
+            defaults={
+                "video_source": "multi_stock",
+                "video_aspect": "9:16",
+                "video_concat_mode": "sequential",
+                "video_clip_duration": 5,
+                "voice_name": "en-US-AndrewNeural-Male",
+                "bgm_type": "random",
+                "bgm_volume": 0.15,
+                "subtitle_enabled": False,
                 "video_count": 1,
             },
             steps=_default_pipeline_steps(enable_export=False),
@@ -806,9 +838,45 @@ def _run_single_step(
         return {"subtitle_path": subtitle_path or ""}
 
     if step.type == "materials":
-        terms = run.artifacts.get("terms") or params.video_terms or []
-        audio_duration = float(run.artifacts.get("audio_duration") or 0.0)
-        materials = tm.get_video_materials(task_id, params, terms, audio_duration)
+        curated_session_id = str(run.inputs.get("curated_session_id") or "").strip()
+        if curated_session_id:
+            selected_ids = run.inputs.get("selected_candidate_ids")
+            materials = stock_curator.materialize_curated_selection(
+                session_id=curated_session_id,
+                selected_ids=selected_ids,
+                clip_duration=params.video_clip_duration,
+                image_motion=params.image_motion,
+            )
+        elif params.video_source == "multi_stock":
+            terms = run.artifacts.get("terms") or params.video_terms or []
+            if isinstance(terms, str):
+                terms = [t.strip() for t in terms.split(",") if t.strip()]
+            session = stock_curator.search_stock_media(
+                search_terms=terms,
+                video_subject=params.video_subject,
+                sources=run.inputs.get("stock_sources"),
+                media_types=run.inputs.get("stock_media_types"),
+                video_aspect=params.video_aspect,
+                minimum_duration=params.video_clip_duration,
+                max_candidates=max(10, int(run.inputs.get("max_candidates", 12))),
+                build_sheets=False,
+            )
+            run.artifacts["curation_session_id"] = session["session_id"]
+            audio_duration = float(run.artifacts.get("audio_duration") or 30.0)
+            needed_clips = max(
+                4, int(audio_duration / max(1, params.video_clip_duration)) + 2
+            )
+            materials = stock_curator.materialize_curated_selection(
+                session_id=session["session_id"],
+                selected_ids=None,
+                clip_duration=params.video_clip_duration,
+                image_motion=params.image_motion,
+                max_items=needed_clips,
+            )
+        else:
+            terms = run.artifacts.get("terms") or params.video_terms or []
+            audio_duration = float(run.artifacts.get("audio_duration") or 0.0)
+            materials = tm.get_video_materials(task_id, params, terms, audio_duration)
         if not materials:
             raise RuntimeError(
                 f"failed to prepare video materials from source={params.video_source}"

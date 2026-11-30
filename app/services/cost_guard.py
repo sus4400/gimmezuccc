@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from app.config import config
 from app.models.workflow_schema import CostPolicy
 
-FREE_STOCK_VIDEO_SOURCES = frozenset({"pexels", "pixabay", "coverr", "local"})
+FREE_STOCK_VIDEO_SOURCES = frozenset({"pexels", "pixabay", "coverr", "local", "multi_stock"})
 PAID_OR_AI_VIDEO_SOURCES = frozenset(
     {
         "aigei",

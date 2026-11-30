@@ -55,16 +55,13 @@ def _render_run_tab() -> None:
         st.caption(template.description)
 
     col1, col2, col3 = st.columns(3)
+    stock_options = ["multi_stock", "pexels", "pixabay", "coverr", "local"]
+    default_src = template.defaults.get("video_source", "pexels")
     with col1:
         video_source = st.selectbox(
             "Stock Source (Non-AI)",
-            options=["pexels", "pixabay", "coverr", "local"],
-            index=["pexels", "pixabay", "coverr", "local"].index(
-                template.defaults.get("video_source", "pexels")
-                if template.defaults.get("video_source", "pexels")
-                in ("pexels", "pixabay", "coverr", "local")
-                else "pexels"
-            ),
+            options=stock_options,
+            index=stock_options.index(default_src) if default_src in stock_options else 0,
             key="wf_run_video_source",
         )
     with col2:

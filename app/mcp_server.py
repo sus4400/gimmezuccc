@@ -33,6 +33,7 @@ from app.services import (  # noqa: E402
     bgm as bgm_service,
     cost_guard,
     material_upload as material_upload_service,
+    stock_curator,
     voice as voice_service,
     webhook as webhook_service,
     workflow as workflow_service,
@@ -51,6 +52,134 @@ configure_terminal_logger(
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 
 MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "mpt_search_stock_media",
+        "description": (
+            "Search multiple real stock video & photo platforms (Pixabay, Pexels, "
+            "Coverr) in parallel in 1 call, score candidates for resolution/aspect/"
+            "relevance, and generate numbered visual contact sheet JPGs. Use read_file "
+            "on the returned contact_sheets paths to visually inspect every clip/photo "
+            "for relevance and quality, then pass your approved selected_ids to "
+            "mpt_render_curated_video."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "search_terms": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "English stock search keywords across your video's scenes.",
+                },
+                "video_subject": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Topic/subject used to boost relevance scoring.",
+                },
+                "sources": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "auto",
+                            "pixabay",
+                            "pexels",
+                            "coverr",
+                            "pixabay_video",
+                            "pixabay_photo",
+                            "pexels_video",
+                            "pexels_photo",
+                            "coverr_video",
+                        ],
+                    },
+                    "default": ["auto"],
+                    "description": "Platforms to query in parallel. ['auto'] calls every configured stock video & photo source at once.",
+                },
+                "media_types": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["video", "photo"]},
+                    "default": ["video", "photo"],
+                    "description": "Include stock videos, stock photos (animated with smooth zoom), or both.",
+                },
+                "video_aspect": {
+                    "type": "string",
+                    "enum": ["9:16", "16:9", "1:1"],
+                    "default": "9:16",
+                },
+                "minimum_duration": {
+                    "type": "integer",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 30,
+                },
+                "max_candidates": {
+                    "type": "integer",
+                    "default": 12,
+                    "minimum": 4,
+                    "maximum": 24,
+                },
+            },
+            "required": ["search_terms"],
+        },
+    },
+    {
+        "name": "mpt_render_curated_video",
+        "description": (
+            "Render a final $0 stock video using ONLY the visually verified "
+            "selected_ids from an mpt_search_stock_media session in exact order. "
+            "Approved videos are cached; approved photos are smoothly animated with "
+            "Ken Burns zoom. Enforces cost_policy='free_only'."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {
+                    "type": "string",
+                    "description": "Session ID returned by mpt_search_stock_media.",
+                },
+                "selected_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Candidate numbers (e.g. [3, 1, 7, 5]) in exact scene playback order.",
+                },
+                "video_subject": {"type": "string"},
+                "video_script": {
+                    "type": "string",
+                    "description": "Full narration script written by Antigravity (skips LLM API).",
+                },
+                "video_aspect": {
+                    "type": "string",
+                    "enum": ["9:16", "16:9", "1:1"],
+                    "default": "9:16",
+                },
+                "voice_name": {
+                    "type": "string",
+                    "default": "en-US-AndrewNeural-Male",
+                },
+                "bgm_type": {
+                    "type": "string",
+                    "enum": ["random", "none", "custom"],
+                    "default": "random",
+                },
+                "bgm_volume": {"type": "number", "default": 0.15},
+                "subtitle_enabled": {"type": "boolean", "default": False},
+                "video_clip_duration": {
+                    "type": "integer",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 15,
+                },
+                "image_motion": {
+                    "type": "string",
+                    "enum": ["zoom", "static"],
+                    "default": "zoom",
+                },
+                "export_dir": {"type": "string"},
+                "dry_run": {"type": "boolean", "default": False},
+                "wait": {"type": "boolean", "default": False},
+            },
+            "required": ["session_id", "selected_ids", "video_subject", "video_script"],
+        },
+    },
     {
         "name": "mpt_render_stock_video",
         "description": (
@@ -77,9 +206,9 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 },
                 "video_source": {
                     "type": "string",
-                    "enum": ["pexels", "pixabay", "coverr", "local"],
+                    "enum": ["multi_stock", "pexels", "pixabay", "coverr", "local"],
                     "default": "pexels",
-                    "description": "Stock footage source (defaults to pexels).",
+                    "description": "Stock footage source ('multi_stock' queries all configured stock platforms at once).",
                 },
                 "video_aspect": {
                     "type": "string",
@@ -250,6 +379,86 @@ MCP_TOOLS: list[dict[str, Any]] = [
 def call_tool(name: str, arguments: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Execute a registered MCP tool and return a JSON-serializable result dict."""
     args = dict(arguments or {})
+
+    if name == "mpt_search_stock_media":
+        session = stock_curator.search_stock_media(
+            search_terms=list(args.get("search_terms") or []),
+            video_subject=str(args.get("video_subject") or ""),
+            sources=args.get("sources"),
+            media_types=args.get("media_types"),
+            video_aspect=str(args.get("video_aspect") or "9:16"),
+            minimum_duration=int(args.get("minimum_duration", 5)),
+            max_candidates=max(4, min(24, int(args.get("max_candidates", 12)))),
+            build_sheets=True,
+        )
+        # Keep response concise while preserving full inspection info
+        compact_candidates = [
+            {
+                "id": c["candidate_id"],
+                "source": c["source"],
+                "media_type": c["media_type"],
+                "search_term": c["search_term"],
+                "width": c["width"],
+                "height": c["height"],
+                "duration": c["duration"],
+                "quality_score": c["quality_score"],
+                "tags": c["tags"][:8],
+                "description": c["description"][:160],
+            }
+            for c in session["candidates"]
+        ]
+        return {
+            "session_id": session["session_id"],
+            "sources_queried": session["sources_queried"],
+            "source_counts": session["source_counts"],
+            "contact_sheets": session["contact_sheets"],
+            "candidate_count": len(compact_candidates),
+            "candidates": compact_candidates,
+            "next_step": (
+                "Inspect contact_sheets via read_file, then call "
+                "mpt_render_curated_video with session_id and your chosen selected_ids."
+            ),
+        }
+
+    if name == "mpt_render_curated_video":
+        session_id = str(args["session_id"])
+        session = stock_curator.load_curation_session(session_id)
+        if session is None:
+            raise KeyError(f"curation session not found: {session_id}")
+        selected_ids = [int(i) for i in (args.get("selected_ids") or [])]
+        if not selected_ids:
+            raise ValueError("selected_ids must contain at least one candidate id")
+        inputs = {
+            "video_subject": str(args["video_subject"]),
+            "video_script": str(args["video_script"]),
+            "video_terms": session.get("search_terms") or ["stock"],
+            "video_source": "multi_stock",
+            "video_concat_mode": "sequential",
+            "curated_session_id": session_id,
+            "selected_candidate_ids": selected_ids,
+            "video_aspect": str(
+                args.get("video_aspect") or session.get("video_aspect") or "9:16"
+            ),
+            "voice_name": str(args.get("voice_name") or "en-US-AndrewNeural-Male"),
+            "bgm_type": str(args.get("bgm_type") or "random"),
+            "bgm_volume": float(args.get("bgm_volume", 0.15)),
+            "subtitle_enabled": bool(args.get("subtitle_enabled", False)),
+            "video_clip_duration": int(args.get("video_clip_duration", 5)),
+            "image_motion": str(args.get("image_motion") or "zoom"),
+        }
+        if args.get("export_dir"):
+            inputs["export_dir"] = str(args["export_dir"])
+        req = WorkflowRunRequest(
+            inputs=inputs,
+            dry_run=bool(args.get("dry_run", False)),
+            cost_policy="free_only",
+            trigger="mcp:antigravity_curated",
+        )
+        return workflow_service.start_workflow_run(
+            "antigravity_curated_multistock",
+            req,
+            background=not bool(args.get("wait", False)),
+        )
 
     if name == "mpt_render_stock_video":
         video_source = str(args.get("video_source") or "pexels").strip().lower()

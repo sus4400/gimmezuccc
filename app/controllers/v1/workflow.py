@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import Depends, Path, Query, Request
+from typing import Any
+
+from fastapi import Body, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
 
 from app.controllers import base
@@ -13,7 +15,7 @@ from app.models.workflow_schema import (
     WorkflowRunRequest,
     WorkflowTemplate,
 )
-from app.services import cost_guard, workflow as workflow_service
+from app.services import cost_guard, stock_curator, workflow as workflow_service
 from app.utils import utils
 
 router = new_router(dependencies=[Depends(base.verify_token)])
@@ -173,3 +175,107 @@ def cancel_workflow_run(request: Request, run_id: str = Path(...)):
 def scan_workflow_inbox(request: Request):
     processed = workflow_service.process_inbox_once()
     return utils.get_response(200, {"processed": processed})
+
+
+@router.post(
+    "/stock/search",
+    summary="Search multiple free stock video & photo platforms in parallel and build contact sheets",
+)
+def search_stock_media(request: Request, body: dict[str, Any] = Body(...)):
+    request_id = base.get_task_id(request)
+    try:
+        session = stock_curator.search_stock_media(
+            search_terms=list(body.get("search_terms") or []),
+            video_subject=str(body.get("video_subject") or ""),
+            sources=body.get("sources"),
+            media_types=body.get("media_types"),
+            video_aspect=str(body.get("video_aspect") or "9:16"),
+            minimum_duration=int(body.get("minimum_duration", 5)),
+            max_candidates=max(4, min(24, int(body.get("max_candidates", 12)))),
+            build_sheets=bool(body.get("build_sheets", True)),
+        )
+    except ValueError as exc:
+        raise HttpException(
+            task_id=request_id, status_code=400, message=str(exc)
+        ) from exc
+    return utils.get_response(200, session)
+
+
+@router.get("/stock/sessions/{session_id}", summary="Get a saved stock curation session")
+def get_stock_session(request: Request, session_id: str = Path(...)):
+    request_id = base.get_task_id(request)
+    session = stock_curator.load_curation_session(session_id)
+    if session is None:
+        raise HttpException(
+            task_id=request_id, status_code=404, message="curation session not found"
+        )
+    return utils.get_response(200, session)
+
+
+@router.post(
+    "/stock/sessions/{session_id}/render",
+    summary="Render a curated multi-stock video from approved candidate IDs",
+)
+def render_curated_stock_session(
+    request: Request,
+    session_id: str = Path(...),
+    body: dict[str, Any] = Body(...),
+):
+    request_id = base.get_task_id(request)
+    session = stock_curator.load_curation_session(session_id)
+    if session is None:
+        raise HttpException(
+            task_id=request_id, status_code=404, message="curation session not found"
+        )
+    selected_ids = [int(i) for i in (body.get("selected_ids") or [])]
+    if not selected_ids:
+        raise HttpException(
+            task_id=request_id,
+            status_code=400,
+            message="selected_ids must contain at least one candidate id",
+        )
+    inputs = {
+        "video_subject": str(body.get("video_subject") or session.get("video_subject") or ""),
+        "video_script": str(body.get("video_script") or ""),
+        "video_terms": session.get("search_terms") or ["stock"],
+        "video_source": "multi_stock",
+        "video_concat_mode": "sequential",
+        "curated_session_id": session_id,
+        "selected_candidate_ids": selected_ids,
+        "video_aspect": str(
+            body.get("video_aspect") or session.get("video_aspect") or "9:16"
+        ),
+        "voice_name": str(body.get("voice_name") or "en-US-AndrewNeural-Male"),
+        "bgm_type": str(body.get("bgm_type") or "random"),
+        "bgm_volume": float(body.get("bgm_volume", 0.15)),
+        "subtitle_enabled": bool(body.get("subtitle_enabled", False)),
+        "video_clip_duration": int(body.get("video_clip_duration", 5)),
+        "image_motion": str(body.get("image_motion") or "zoom"),
+    }
+    if body.get("export_dir"):
+        inputs["export_dir"] = str(body["export_dir"])
+    dry_run = bool(body.get("dry_run", False))
+    try:
+        result = workflow_service.start_workflow_run(
+            "antigravity_curated_multistock",
+            WorkflowRunRequest(
+                inputs=inputs,
+                dry_run=dry_run,
+                cost_policy="free_only",
+                trigger="api:curated_stock",
+            ),
+            background=True,
+        )
+    except cost_guard.CostPolicyViolation as exc:
+        raise HttpException(
+            task_id=request_id, status_code=403, message=str(exc), data=exc.report
+        ) from exc
+    except ValueError as exc:
+        raise HttpException(
+            task_id=request_id, status_code=400, message=str(exc)
+        ) from exc
+    status_code = 200 if dry_run else 202
+    return JSONResponse(
+        status_code=status_code,
+        content=utils.get_response(status_code, result),
+    )

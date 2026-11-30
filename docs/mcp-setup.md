@@ -26,7 +26,9 @@ Add this entry to your Antigravity MCP servers config (`mcp_config.json`):
 ```
 
 Once connected, Antigravity can call:
-- `mpt_render_stock_video` — pass `video_subject`, `video_script`, `video_terms`, `video_source` (`"pexels"` or `"pixabay"`), `voice_name`, and `dry_run`. Enforces `cost_policy="free_only"` (blocks paid APIs & AI visuals).
+- `mpt_search_stock_media` — queries multiple stock video & photo platforms (`pixabay_video`, `pixabay_photo`, `pexels_video`, `pexels_photo`, `coverr_video`, or `"auto"`) in parallel in 1 call, ranks quality/relevance, and generates numbered visual contact sheets (`contact_sheet_*.jpg`) so Antigravity can inspect every clip/photo via `read_file`.
+- `mpt_render_curated_video` — renders a \$0 video using ONLY the visually verified `selected_ids` from `mpt_search_stock_media` in exact scene order (videos are cached; photos get smooth Ken Burns zoom).
+- `mpt_render_stock_video` — pass `video_subject`, `video_script`, `video_terms`, `video_source` (`"multi_stock"`, `"pexels"`, or `"pixabay"`), `voice_name`, and `dry_run`. Enforces `cost_policy="free_only"` (blocks paid APIs & AI visuals).
 - `mpt_run_workflow`, `mpt_list_workflows`, `mpt_get_workflow`
 - `mpt_get_run_status`, `mpt_list_runs`, `mpt_approve_run`, `mpt_resume_run`, `mpt_cancel_run`
 - `mpt_list_resources` — list available Edge voices, BGM files, and local footage

@@ -45,10 +45,11 @@ class TestWorkflowService(unittest.TestCase):
         ids = {t.id for t in templates}
         self.assertIn("antigravity_pexels_shorts", ids)
         self.assertIn("antigravity_pixabay_landscape", ids)
+        self.assertIn("antigravity_curated_multistock", ids)
         self.assertIn("inbox_stock_batch", ids)
         for tpl in templates:
             self.assertEqual(tpl.cost_policy, "free_only")
-            self.assertIn(tpl.defaults["video_source"], ("pexels", "pixabay"))
+            self.assertIn(tpl.defaults["video_source"], ("pexels", "pixabay", "multi_stock"))
 
     def test_dry_run_and_cost_policy_enforcement(self):
         dry_ok = workflow_service.start_workflow_run(
