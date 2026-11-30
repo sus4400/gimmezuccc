@@ -54,9 +54,17 @@ async def application_lifespan(_: FastAPI):
         redis_task_manager = video_controller.task_manager
         redis_task_manager.resume_queued_tasks()
         redis_task_manager.start_queue_dispatcher()
+
+    from app.services import webhook as webhook_service
+    from app.services import workflow as workflow_service
+
+    if config.app.get("enable_inbox_watcher", False):
+        workflow_service.start_inbox_watcher()
     try:
         yield
     finally:
+        workflow_service.shutdown_workflow_engine(wait=False)
+        webhook_service.shutdown_dispatcher(wait=False)
         if redis_task_manager is not None:
             redis_task_manager.stop_queue_dispatcher()
         logger.info("shutdown event")

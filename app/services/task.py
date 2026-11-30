@@ -335,6 +335,17 @@ def _mark_task_failed(
                 time.sleep(_TASK_FAILURE_STATE_RETRY_DELAY_SECONDS)
     # A state outage must not discard the only completed-file snapshot held by
     # the caller. Return it even when all bounded persistence attempts fail.
+    from app.services import webhook as webhook_service
+
+    webhook_service.emit_event(
+        "task.failed",
+        {
+            "task_id": task_id,
+            "status": "failed",
+            "failed_stage": stage,
+            "error": message,
+        },
+    )
     return failure
 
 
@@ -1592,6 +1603,17 @@ def _run_pipeline(
         videos=[], combined_videos=[], warnings=None, failed_video_index=None,
         generation_started_at=time.time(),
     )
+    from app.services import webhook as webhook_service
+
+    webhook_service.emit_event(
+        "task.started",
+        {
+            "task_id": task_id,
+            "stop_at": stop_at,
+            "video_source": getattr(params, "video_source", ""),
+            "video_subject": getattr(params, "video_subject", ""),
+        },
+    )
 
     generation_progress.stage("preparing")
 
@@ -2015,6 +2037,18 @@ def _run_pipeline(
     }
     sm.state.update_task(
         task_id, state=const.TASK_STATE_COMPLETE, progress=100, **kwargs
+    )
+    from app.services import webhook as webhook_service
+
+    webhook_service.emit_event(
+        "task.completed",
+        {
+            "task_id": task_id,
+            "status": "completed",
+            "videos": final_video_paths,
+            "subtitle_path": subtitle_path,
+            "audio_file": audio_file,
+        },
     )
 
     if should_cross_post:

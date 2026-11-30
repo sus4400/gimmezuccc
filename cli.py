@@ -1845,8 +1845,128 @@ def _run_batch_tasks(args: argparse.Namespace, tasks: list[VideoParams]) -> int:
     return 1 if failed_count else 0
 
 
+def _run_workflow_or_webhook_cli(argv: list[str]) -> int:
+    """Handle `mpt cli workflow ...` and `mpt cli webhook ...` subcommands."""
+    import app.config  # noqa: F401
+    from app.models.workflow_schema import WorkflowResumeRequest, WorkflowRunRequest
+    from app.services import (
+        cost_guard,
+        webhook as webhook_service,
+        workflow as workflow_service,
+    )
+    from app.utils.logging_utils import configure_terminal_logger, get_logging_options
+
+    configure_terminal_logger(sys.stderr, level=get_logging_options()[0], colorize=False)
+
+    parser = argparse.ArgumentParser(prog="mpt cli")
+    sub = parser.add_subparsers(dest="group", required=True)
+
+    wf_parser = sub.add_parser("workflow", help="manage and run local workflows")
+    wf_sub = wf_parser.add_subparsers(dest="action", required=True)
+    wf_sub.add_parser("list", help="list saved workflow templates")
+    wf_run = wf_sub.add_parser("run", help="run or dry-run a workflow template")
+    wf_run.add_argument("workflow_id")
+    wf_run.add_argument("--subject", dest="video_subject", default="")
+    wf_run.add_argument("--script", dest="video_script", default="")
+    wf_run.add_argument("--terms", dest="video_terms", default="")
+    wf_run.add_argument("--source", dest="video_source", default=None)
+    wf_run.add_argument("--aspect", dest="video_aspect", default=None)
+    wf_run.add_argument("--voice", dest="voice_name", default=None)
+    wf_run.add_argument("--cost-policy", choices=["free_only", "confirm_paid", "allow_all"], default=None)
+    wf_run.add_argument("--dry-run", action="store_true")
+    wf_run.add_argument("--idempotency-key", default=None)
+    wf_runs = wf_sub.add_parser("runs", help="list recent workflow runs")
+    wf_runs.add_argument("--limit", type=int, default=20)
+    wf_approve = wf_sub.add_parser("approve", help="approve a waiting workflow run")
+    wf_approve.add_argument("run_id")
+    wf_resume = wf_sub.add_parser("resume", help="resume a workflow run from a step")
+    wf_resume.add_argument("run_id")
+    wf_resume.add_argument("--from-step", default=None)
+    wf_cancel = wf_sub.add_parser("cancel", help="cancel a workflow run")
+    wf_cancel.add_argument("run_id")
+    wf_sub.add_parser("inbox-scan", help="process storage/inbox once")
+
+    wh_parser = sub.add_parser("webhook", help="inspect and test local webhooks")
+    wh_sub = wh_parser.add_subparsers(dest="action", required=True)
+    wh_sub.add_parser("list", help="list outbound and inbound webhooks")
+    wh_test = wh_sub.add_parser("test", help="send a test event to an outbound webhook")
+    wh_test.add_argument("target_id")
+    wh_del = wh_sub.add_parser("deliveries", help="list recent webhook deliveries")
+    wh_del.add_argument("--limit", type=int, default=20)
+
+    ns = parser.parse_args(argv)
+    try:
+        if ns.group == "workflow":
+            if ns.action == "list":
+                data = [t.model_dump(mode="json") for t in workflow_service.list_templates()]
+            elif ns.action == "run":
+                inputs: dict[str, Any] = {}
+                if ns.video_subject:
+                    inputs["video_subject"] = ns.video_subject
+                if ns.video_script:
+                    inputs["video_script"] = ns.video_script
+                if ns.video_terms:
+                    inputs["video_terms"] = [t.strip() for t in ns.video_terms.split(",") if t.strip()]
+                if ns.video_source:
+                    inputs["video_source"] = ns.video_source
+                if ns.video_aspect:
+                    inputs["video_aspect"] = ns.video_aspect
+                if ns.voice_name:
+                    inputs["voice_name"] = ns.voice_name
+                req = WorkflowRunRequest(
+                    inputs=inputs,
+                    dry_run=ns.dry_run,
+                    cost_policy=ns.cost_policy,
+                    idempotency_key=ns.idempotency_key,
+                    trigger="cli",
+                )
+                data = workflow_service.start_workflow_run(
+                    ns.workflow_id, req, background=False
+                )
+            elif ns.action == "runs":
+                data = [r.model_dump(mode="json") for r in workflow_service.list_runs(limit=ns.limit)]
+            elif ns.action == "approve":
+                data = workflow_service.approve_workflow_run(ns.run_id, background=False).model_dump(mode="json")
+            elif ns.action == "resume":
+                data = workflow_service.resume_workflow_run(
+                    ns.run_id,
+                    WorkflowResumeRequest(from_step=ns.from_step),
+                    background=False,
+                ).model_dump(mode="json")
+            elif ns.action == "cancel":
+                data = workflow_service.cancel_workflow_run(ns.run_id).model_dump(mode="json")
+            elif ns.action == "inbox-scan":
+                data = workflow_service.process_inbox_once()
+            else:
+                return 2
+        else:
+            if ns.action == "list":
+                data = {
+                    "outbound": [t.model_dump(mode="json") for t in webhook_service.list_outbound_targets()],
+                    "inbound": [h.model_dump(mode="json") for h in webhook_service.list_inbound_hooks()],
+                }
+            elif ns.action == "test":
+                data = webhook_service.test_outbound_target(ns.target_id).model_dump(mode="json")
+            elif ns.action == "deliveries":
+                data = [r.model_dump(mode="json") for r in webhook_service.list_delivery_records(limit=ns.limit)]
+            else:
+                return 2
+    except cost_guard.CostPolicyViolation as exc:
+        print(json.dumps({"error": str(exc), "cost_report": exc.report}, ensure_ascii=False))
+        return 3
+    except Exception as exc:
+        print(json.dumps({"error": f"{type(exc).__name__}: {exc}"}, ensure_ascii=False))
+        return 1
+
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+    return 0
+
+
 def run_cli(argv: Sequence[str] | None = None) -> int:
-    args = parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] in {"workflow", "webhook"}:
+        return _run_workflow_or_webhook_cli(raw_argv)
+    args = parse_args(raw_argv)
     import app.config  # noqa: F401 -- 初始化配置及进程日志设置。
     from app.utils.logging_utils import configure_terminal_logger, get_logging_options
 

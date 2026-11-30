@@ -78,6 +78,7 @@ from app.utils.logging_utils import (
 )
 from app.utils import utils
 from app.utils.request_logging import trace_http_call
+from webui import workflows_ui
 
 st.set_page_config(
     page_title="MoneyPrinterTurbo",
@@ -1857,6 +1858,15 @@ def _render_top_bar():
             width="stretch",
         ):
             _render_task_manager_entry()
+
+            st.button(
+                "Workflows",
+                key="open_workflows_dialog_button",
+                type="secondary",
+                icon=":material/account_tree:",
+                width="content",
+                on_click=workflows_ui.open_workflows_dialog,
+            )
 
             st.button(
                 tr("Settings"),
@@ -9819,6 +9829,8 @@ def _render_application():
 
     if st.session_state.get("settings_dialog_open", False):
         _render_settings_dialog()
+    elif st.session_state.get(workflows_ui.WORKFLOWS_DIALOG_KEY, False):
+        workflows_ui.render_workflows_dialog()
 
     if _apply_pending_settings_preset():
         st.success(tr("Settings Preset Imported"))
