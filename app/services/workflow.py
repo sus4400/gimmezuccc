@@ -781,7 +781,9 @@ def _run_single_step(
             task_id, params, script
         )
         if not audio_file:
-            raise RuntimeError("failed to generate narration audio")
+            task_state = sm.state.get_task(task_id) or {}
+            detail = task_state.get("error") or "failed to generate narration audio"
+            raise RuntimeError(str(detail))
         run.artifacts["audio_file"] = audio_file
         run.artifacts["audio_duration"] = audio_duration
         sm.state.update_task(task_id, state=const.TASK_STATE_PROCESSING, progress=30)

@@ -38,6 +38,15 @@ from app.services import (  # noqa: E402
     workflow as workflow_service,
 )
 from app.utils import utils  # noqa: E402
+from app.utils.logging_utils import configure_terminal_logger  # noqa: E402
+
+# Re-bind terminal logger to stderr AFTER app.config/__init__.py runs so
+# background workflow threads never write log lines onto the MCP stdout pipe.
+configure_terminal_logger(
+    sys.stderr,
+    level=os.getenv("MPT_MCP_LOG_LEVEL", "WARNING"),
+    colorize=False,
+)
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
 
