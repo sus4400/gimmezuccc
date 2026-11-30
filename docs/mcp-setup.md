@@ -14,8 +14,9 @@ Add this entry to your Antigravity MCP servers config (`mcp_config.json`):
     "moneyprinterturbo": {
       "command": "C:/Users/Something/AppData/Local/mpt-win-venv/Scripts/python.exe",
       "args": ["-m", "app.mcp_server"],
-      "cwd": "d:/MoneyPrinterTurbo",
       "env": {
+        "PYTHONPATH": "D:/MoneyPrinterTurbo",
+        "MPT_HOME": "D:/MoneyPrinterTurbo",
         "PYTHONUTF8": "1",
         "MPT_MCP_LOG_LEVEL": "WARNING"
       }
