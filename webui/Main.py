@@ -5018,6 +5018,12 @@ def _render_settings_dialog():
                             kimi_code_oauth.resolve_region(st_llm_base_url), tr
                         )
 
+                if llm_provider == "mcp" and middle_config_panel.open:
+                    from webui.mcp_connect import render_mcp_connect_panel
+
+                    with llm_form_panel.container():
+                        render_mcp_connect_panel()
+
                 if llm_form_panel.button(
                     tr("Test LLM Connection"),
                     key="test_llm_connection_button",

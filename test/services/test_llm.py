@@ -817,6 +817,7 @@ class TestLiteLLMProvider(unittest.TestCase):
                 "llmtr",
                 "ollama",
                 "claude_code",
+                "mcp",
                 "oneapi",
                 "litellm",
                 "groq",

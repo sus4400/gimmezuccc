@@ -63,6 +63,14 @@ def configured_llm_providers(settings, oauth_status):
                 _text(settings.get(provider.config_key("cli_path")))
             ):
                 continue
+        elif provider.provider_id == "mcp":
+            has_mcp_override = bool(
+                (saved_model and saved_model != provider.default_model)
+                or _text(settings.get(provider.config_key("bridge_url")))
+                or _text(settings.get(provider.config_key("cli_command")))
+            )
+            if not has_mcp_override:
+                continue
         elif not provider.requires_api_key and not (
             key
             or (saved_model and saved_model != provider.default_model)

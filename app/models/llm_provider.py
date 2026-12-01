@@ -668,6 +668,26 @@ LLM_PROVIDER_REGISTRY = (
             LLMProviderField("timeout", "Timeout (seconds)", default_value="300"),
         ),
     ),
+    # Universal local MCP connection: lets any MCP client (Antigravity, Claude
+    # Desktop/Code, OpenCode, Cursor, Windsurf, Cline, DeepSeek, etc.) drive
+    # MoneyPrinterTurbo at $0 via stdio MCP, with an optional bridge URL or
+    # agent CLI command for WebUI-initiated script generation.
+    LLMProviderSpec(
+        "mcp",
+        "MCP Connection (Claude / OpenCode / Antigravity / Cursor / Any)",
+        adapter="mcp",
+        requires_api_key=False,
+        show_api_key=False,
+        requires_base_url=False,
+        show_base_url=False,
+        requires_model_name=False,
+        extra_fields=(
+            LLMProviderField("bridge_url", "Optional OpenAI / MCP Bridge URL"),
+            LLMProviderField("bridge_api_key", "Optional Bridge API Key", secret=True),
+            LLMProviderField("cli_command", "Optional Agent CLI Command"),
+            LLMProviderField("timeout", "Timeout (seconds)", default_value="300"),
+        ),
+    ),
     LLMProviderSpec(
         "oneapi",
         "OneAPI",

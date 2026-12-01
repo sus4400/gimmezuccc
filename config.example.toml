@@ -665,6 +665,18 @@ claude_code_model_name = ""
 claude_code_cli_path = ""
 claude_code_timeout = ""
 
+# Universal MCP Connection (Antigravity / Claude Desktop & Code / OpenCode /
+# Cursor / Windsurf / Cline / DeepSeek / Any MCP Client). No API key needed:
+# your connected MCP client drives MoneyPrinterTurbo over local stdio MCP
+# (`python -m app.mcp_server`) at $0. Optionally set `mcp_bridge_url` (any
+# OpenAI-compatible MCP/local agent gateway) or `mcp_cli_command` (e.g.
+# `opencode run` or `claude -p`) to also allow WebUI-initiated script generation.
+mcp_model_name = ""
+mcp_bridge_url = ""
+mcp_bridge_api_key = ""
+mcp_cli_command = ""
+mcp_timeout = ""
+
 # Kimi Code (Kimi subscription). No API key: sign in once in the browser from
 # Settings -> LLM Settings (OAuth device authorization, China or Global
 # platform) and requests run on your Kimi Code plan usage limits. Credentials

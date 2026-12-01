@@ -733,6 +733,87 @@ def _generate_response(
 
             return _normalize_text_response(payload.get("result"), llm_provider)
 
+        if adapter == "mcp":
+            import shlex
+
+            bridge_url = (extra_values.get("bridge_url") or "").strip()
+            bridge_api_key = (extra_values.get("bridge_api_key") or "").strip()
+            cli_command = (extra_values.get("cli_command") or "").strip()
+            try:
+                timeout_seconds = coerce_claude_code_timeout(
+                    extra_values.get("timeout"), provider.config_key("timeout")
+                )
+            except ValueError as timeout_error:
+                raise ValueError(f"{llm_provider}: {timeout_error}") from None
+
+            effective_timeout = (
+                min(timeout_seconds, request_timeout)
+                if request_timeout is not None
+                else timeout_seconds
+            )
+
+            if bridge_url:
+                request_model = model_name or "auto"
+                logger.info(
+                    f"requesting MCP bridge completion, base_url={bridge_url}, model={request_model}"
+                )
+                client = sdk_client = OpenAI(
+                    api_key=bridge_api_key or "mcp-local",
+                    base_url=bridge_url,
+                    **_sdk_transport_options(effective_timeout, max_retries),
+                )
+                response = trace_sdk_call(
+                    llm_provider,
+                    bridge_url,
+                    client.chat.completions.create,
+                    model=request_model,
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                if response and isinstance(response, ChatCompletion):
+                    return _extract_chat_completion_text(response, llm_provider)
+                raise Exception(
+                    f'[{llm_provider}] bridge returned an invalid response: "{response}"'
+                )
+
+            if cli_command:
+                parts = shlex.split(cli_command, posix=os.name != "nt")
+                if not parts:
+                    raise ValueError(f"{llm_provider}: cli_command is empty")
+                exe = shutil.which(parts[0])
+                if not exe and os.path.isfile(parts[0]):
+                    exe = parts[0]
+                if not exe:
+                    raise ValueError(
+                        f"{llm_provider}: agent CLI not found ('{parts[0]}')."
+                    )
+                cmd = [exe, *parts[1:]]
+                logger.info(f"invoking MCP agent CLI: {parts[0]}")
+                with tempfile.TemporaryDirectory() as work_dir:
+                    completed = subprocess.run(
+                        cmd,
+                        input=prompt,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=effective_timeout,
+                        cwd=work_dir,
+                    )
+                if completed.returncode != 0:
+                    err_text = (completed.stderr or completed.stdout or "").strip()
+                    raise Exception(
+                        f"[{llm_provider}] agent CLI exited with {completed.returncode}: {err_text}"
+                    )
+                return _normalize_text_response(completed.stdout, llm_provider)
+
+            raise ValueError(
+                "mcp: MoneyPrinterTurbo is in Inbound MCP Server mode ($0). "
+                "Let your connected MCP client (Antigravity, Claude, OpenCode, Cursor, "
+                "DeepSeek, etc.) drive script & stock curation via the moneyprinterturbo "
+                "MCP server, paste a script directly, or set an optional Bridge URL or "
+                "Agent CLI Command in Basic Settings."
+            )
+
         if adapter == "kimi_code":
             # Kimi 订阅（Plus+ 的 Kimi Code 权益）不签发按量 API Key，鉴权由
             # OAuth 设备授权完成：WebUI 引导用户在浏览器里一键确认，本地保存
@@ -890,6 +971,25 @@ def test_connection() -> tuple[bool, str, float]:
     成功状态、错误信息和请求耗时。
     """
     started_at = perf_counter()
+    runtime_app_config = config.snapshot_config_with_pending(config.app)
+    active_provider = str(
+        runtime_app_config.get("llm_provider", DEFAULT_LLM_PROVIDER_ID) or ""
+    ).strip().lower()
+    if active_provider == "mcp":
+        bridge_url = str(runtime_app_config.get("mcp_bridge_url") or "").strip()
+        cli_cmd = str(runtime_app_config.get("mcp_cli_command") or "").strip()
+        if not bridge_url and not cli_cmd:
+            from app.services import mcp_connect
+
+            ok, summary, _tools, elapsed = mcp_connect.test_mcp_server_handshake(
+                timeout_seconds=LLM_CONNECTION_TEST_TIMEOUT_SECONDS
+            )
+            if ok:
+                logger.info(f"mcp connection test succeeded ({summary}), elapsed: {elapsed:.2f}s")
+                return True, "", elapsed
+            logger.warning(f"mcp connection test failed: {summary}")
+            return False, summary, elapsed
+
     response = _generate_response(
         prompt="Reply with exactly: OK",
         request_timeout=LLM_CONNECTION_TEST_TIMEOUT_SECONDS,

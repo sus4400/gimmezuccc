@@ -47,6 +47,7 @@ FREE_OR_LOCAL_LLM_PROVIDERS = frozenset(
     {
         "ollama",
         "claude_code",
+        "mcp",
         "openai_codex",
         "openai_chatgpt",
         "kimi_code",
