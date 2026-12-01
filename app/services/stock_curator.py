@@ -1294,6 +1294,11 @@ def _download_stock_photo(url: str, *, max_long_edge: int = 2304) -> str:
                     (max_long_edge, max_long_edge),
                     Image.Resampling.LANCZOS,
                 )
+            # Hardware encoders like AMD h264_amf require even width and height.
+            even_w = max(2, rgb.width & ~1)
+            even_h = max(2, rgb.height & ~1)
+            if (even_w, even_h) != (rgb.width, rgb.height):
+                rgb = rgb.crop((0, 0, even_w, even_h))
             norm_path = cache_dir / f".norm-{digest}-{uuid4().hex[:6]}.jpg"
             rgb.save(norm_path, format="JPEG", quality=92)
         os.replace(norm_path, cached_jpg)
