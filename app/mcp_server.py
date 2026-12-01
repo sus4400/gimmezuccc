@@ -193,7 +193,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 },
                 "mascot_position": {
                     "type": "string",
-                    "enum": ["bottom-right", "bottom-left"],
+                    "enum": ["bottom-right", "bottom-left", "bottom-center"],
                     "default": "bottom-right",
                 },
                 "mascot_scale": {"type": "number", "default": 0.28},

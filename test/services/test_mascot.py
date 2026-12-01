@@ -109,9 +109,49 @@ class TestMascotService(unittest.TestCase):
             self.assertEqual(frame_explain.shape, frame_hook.shape)
             self.assertIsNotNone(clip.mask)
             mask_mid = clip.mask.get_frame(0.5)
+            mask_rest = clip.mask.get_frame(1.6)
             self.assertGreater(float(np.max(mask_mid)), 0.5)
+            # Bottom row of the overlay stays flush-opaque both while speaking and at rest
+            self.assertGreater(float(np.max(mask_mid[-1, :])), 0.5)
+            self.assertGreater(float(np.max(mask_rest[-1, :])), 0.5)
+            pos_x, pos_y = clip.pos(0.5)
+            self.assertEqual(pos_y + frame_hook.shape[0], 720)
+            self.assertGreater(pos_x, 1280 // 2)
         finally:
             clip.close()
+
+        # Verify bottom-center and bottom-left coordinate boundaries
+        clip_center = mascot.build_mascot_overlay_clip(
+            audio_path=str(wav_path),
+            video_size=(1080, 1920),
+            duration=2.0,
+            mascot_name="test_geo",
+            mode="always",
+            position="bottom-center",
+            scale=0.25,
+            hook_seconds=0.8,
+        )
+        clip_left = mascot.build_mascot_overlay_clip(
+            audio_path=str(wav_path),
+            video_size=(1080, 1920),
+            duration=2.0,
+            mascot_name="test_geo",
+            mode="always",
+            position="bottom-left",
+            scale=0.25,
+            hook_seconds=0.8,
+        )
+        try:
+            cx, cy = clip_center.pos(0.5)
+            lx, ly = clip_left.pos(0.5)
+            ch, cw = clip_center.get_frame(0.5).shape[:2]
+            self.assertEqual(cy + ch, 1920)
+            self.assertEqual(ly + ch, 1920)
+            self.assertAlmostEqual(cx + cw / 2.0, 540.0, delta=6.0)
+            self.assertLess(lx, cx)
+        finally:
+            clip_center.close()
+            clip_left.close()
 
     def test_periodic_mode_visibility_windows(self):
         self.assertGreater(

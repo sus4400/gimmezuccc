@@ -112,7 +112,7 @@ def _render_run_tab() -> None:
         key="wf_run_voice",
     )
 
-    mcol1, mcol2 = st.columns(2)
+    mcol1, mcol2, mcol3 = st.columns(3)
     mascot_options = [""] + [m["name"] for m in mascot_service.list_mascots()]
     with mcol1:
         mascot_name = st.selectbox(
@@ -127,6 +127,12 @@ def _render_run_tab() -> None:
             options=["always", "periodic"],
             key="wf_run_mascot_mode",
         )
+    with mcol3:
+        mascot_position = st.selectbox(
+            "Mascot Position",
+            options=["bottom-right", "bottom-center", "bottom-left"],
+            key="wf_run_mascot_position",
+        )
 
     inputs = {
         "video_subject": subject,
@@ -137,6 +143,7 @@ def _render_run_tab() -> None:
         "voice_name": voice_name,
         "mascot_name": mascot_name,
         "mascot_mode": mascot_mode,
+        "mascot_position": mascot_position,
     }
 
     btn_col1, btn_col2 = st.columns(2)

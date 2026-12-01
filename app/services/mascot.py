@@ -139,6 +139,43 @@ def remove_white_background_floodfill(
     return Image.fromarray(arr, mode="RGBA")
 
 
+def _find_torso_horizontal_span(img: Image.Image) -> tuple[int, int, float]:
+    """Return (left_x, right_x, center_x) of the main contiguous torso near the bottom."""
+    alpha = np.array(img.convert("RGBA"))[:, :, 3]
+    h, w = alpha.shape
+    y_start = max(0, int(h * 0.78))
+    y_end = max(y_start + 1, h - 2)
+    spans: list[tuple[int, int]] = []
+    for y in range(y_start, y_end):
+        row = alpha[y] > 40
+        if not np.any(row):
+            continue
+        # Find the widest contiguous opaque run on this row (ignores thin cane/hands)
+        best_len = 0
+        best_span = (0, w - 1)
+        run_start = -1
+        for x, active in enumerate(row):
+            if active and run_start < 0:
+                run_start = x
+            elif not active and run_start >= 0:
+                if x - run_start > best_len:
+                    best_len = x - run_start
+                    best_span = (run_start, x - 1)
+                run_start = -1
+        if run_start >= 0 and (w - run_start) > best_len:
+            best_len = w - run_start
+            best_span = (run_start, w - 1)
+        if best_len > 0:
+            spans.append(best_span)
+
+    if not spans:
+        return 0, max(0, w - 1), w / 2.0
+
+    left_x = int(round(float(np.median([s[0] for s in spans]))))
+    right_x = int(round(float(np.median([s[1] for s in spans]))))
+    return left_x, right_x, (left_x + right_x) / 2.0
+
+
 def slice_three_pose_sheet(
     sheet_path: str | Path,
     mascot_name: str,
@@ -146,7 +183,7 @@ def slice_three_pose_sheet(
     display_name: str | None = None,
     pose_names: tuple[str, str, str] = ("idle", "explaining", "hook"),
 ) -> dict[str, str]:
-    """Split a 3-pose horizontal character sheet into aligned transparent PNG sprites."""
+    """Split a 3-pose horizontal character sheet into torso-aligned transparent PNGs."""
     src = Image.open(sheet_path).convert("RGBA")
     transparent = remove_white_background_floodfill(src)
     arr = np.array(transparent)
@@ -172,26 +209,31 @@ def slice_three_pose_sheet(
         third = src.width // 3
         spans = [(0, third), (third, third * 2), (third * 2, src.width)]
 
-    # Crop each pose tightly, then normalize all 3 to identical height anchored at bottom
+    # Crop each pose tightly, then align horizontally by torso center and flush at bottom
     cropped: list[Image.Image] = []
+    centers: list[float] = []
     for x0, x1 in spans:
         panel = transparent.crop((x0, 0, x1, transparent.height))
         bbox = panel.getbbox()
         if bbox:
             panel = panel.crop(bbox)
         cropped.append(panel)
+        _, _, cx = _find_torso_horizontal_span(panel)
+        centers.append(cx)
 
-    max_w = max(im.width for im in cropped) + 16
-    max_h = max(im.height for im in cropped) + 16
+    max_left = int(math.ceil(max(cx for cx in centers))) + 8
+    max_right = int(math.ceil(max(im.width - cx for im, cx in zip(cropped, centers)))) + 8
+    max_w = max_left + max_right
+    max_h = max(im.height for im in cropped) + 12
 
     out_dir = mascots_root() / mascot_name
     out_dir.mkdir(parents=True, exist_ok=True)
     saved: dict[str, str] = {}
 
-    for name, pose_img in zip(pose_names, cropped):
+    for name, pose_img, cx in zip(pose_names, cropped, centers):
         canvas = Image.new("RGBA", (max_w, max_h), (0, 0, 0, 0))
-        # Anchor horizontally centered, vertically flush to bottom edge
-        paste_x = (max_w - pose_img.width) // 2
+        # Anchor torso center identically across all poses, flush to bottom edge
+        paste_x = int(round(max_left - cx))
         paste_y = max_h - pose_img.height
         canvas.paste(pose_img, (paste_x, paste_y), pose_img)
         target = out_dir / f"{name}.png"
@@ -203,6 +245,7 @@ def slice_three_pose_sheet(
         "display_name": display_name or mascot_name,
         "states": list(pose_names),
         "sprite_size": [max_w, max_h],
+        "torso_anchor_x": max_left,
     }
     (out_dir / "mascot.json").write_text(
         json.dumps(meta, indent=2) + "\n", encoding="utf-8"
@@ -284,49 +327,87 @@ def analyze_audio_speech_envelope(
 
 
 def _prepare_pose_arrays(
-    mascot_dir: Path, target_height: int
-) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Load, scale, and add subtle drop shadow to each mascot pose once."""
+    mascot_dir: Path,
+    target_height: int,
+    *,
+    flip_x: bool = False,
+) -> tuple[dict[str, tuple[np.ndarray, np.ndarray]], tuple[int, int, float]]:
+    """Load, torso-align, scale, and add top/side drop shadow to each mascot pose once.
+
+    Returns ``(poses, (torso_x0, torso_x1, torso_cx))`` where every pose shares
+    identical dimensions, identical torso center X, and zero bottom padding so
+    the character's waist sits strictly flush with the bottom edge of the frame.
+    """
     pose_files = {
         "idle": mascot_dir / "idle.png",
         "explaining": mascot_dir / "explaining.png",
         "hook": mascot_dir / "hook.png",
     }
-    loaded: dict[str, Image.Image] = {}
+    raw_loaded: dict[str, Image.Image] = {}
     for key, path in pose_files.items():
         if path.is_file():
             with Image.open(path) as im:
-                loaded[key] = im.convert("RGBA")
+                rgba = im.convert("RGBA")
+                if flip_x:
+                    rgba = rgba.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                bbox = rgba.getbbox()
+                if bbox:
+                    rgba = rgba.crop(bbox)
+                raw_loaded[key] = rgba
 
-    if "idle" not in loaded:
+    if "idle" not in raw_loaded:
         raise FileNotFoundError(f"mascot pack missing idle.png: {mascot_dir}")
-    loaded.setdefault("explaining", loaded["idle"])
-    loaded.setdefault("hook", loaded["explaining"])
+    raw_loaded.setdefault("explaining", raw_loaded["idle"])
+    raw_loaded.setdefault("hook", raw_loaded["explaining"])
+
+    # Normalize all poses onto a shared torso-centered canvas flush at bottom
+    spans = {key: _find_torso_horizontal_span(im) for key, im in raw_loaded.items()}
+    max_left = int(math.ceil(max(spans[k][2] for k in raw_loaded)))
+    max_right = int(
+        math.ceil(max(im.width - spans[k][2] for k, im in raw_loaded.items()))
+    )
+    norm_w = max(2, max_left + max_right)
+    norm_h = max(2, max(im.height for im in raw_loaded.values()))
+
+    scale_ratio = target_height / max(1, norm_h)
+    new_w = max(2, int(round(norm_w * scale_ratio)))
+    new_h = max(2, int(round(target_height)))
+    pad_x = 12
+    pad_top = 12  # No bottom pad so torso sits strictly flush against frame bottom
 
     prepared: dict[str, tuple[np.ndarray, np.ndarray]] = {}
-    for key, im in loaded.items():
-        scale_ratio = target_height / max(1, im.height)
-        new_w = max(2, int(round(im.width * scale_ratio)))
-        new_h = max(2, int(round(target_height)))
-        resized = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    for key, pose_img in raw_loaded.items():
+        cx = spans[key][2]
+        canvas = Image.new("RGBA", (norm_w, norm_h), (0, 0, 0, 0))
+        paste_x = int(round(max_left - cx))
+        paste_y = norm_h - pose_img.height
+        canvas.paste(pose_img, (paste_x, paste_y), pose_img)
 
-        # Add subtle soft drop shadow so mascot stands out over bright & dark footage
-        pad = 12
+        resized = canvas.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+        # Soft drop shadow on top/sides only (bottom remains crisp & flush to border)
         shadow_canvas = Image.new(
-            "RGBA", (new_w + pad * 2, new_h + pad * 2), (0, 0, 0, 0)
+            "RGBA", (new_w + pad_x * 2, new_h + pad_top), (0, 0, 0, 0)
         )
         alpha = resized.getchannel("A")
         shadow = Image.new("RGBA", resized.size, (0, 0, 0, 110))
-        shadow.putalpha(alpha.point(lambda a: int(a * 0.45)))
-        shadow_canvas.paste(shadow, (pad + 4, pad + 5), shadow)
+        shadow.putalpha(alpha.point(lambda a: int(a * 0.42)))
+        shadow_shift_x = -3 if flip_x else 3
+        shadow_canvas.paste(shadow, (pad_x + shadow_shift_x, pad_top + 3), shadow)
         shadow_canvas = shadow_canvas.filter(ImageFilter.GaussianBlur(radius=4))
-        shadow_canvas.paste(resized, (pad, pad), resized)
+        shadow_canvas.paste(resized, (pad_x, pad_top), resized)
 
         arr = np.asarray(shadow_canvas, dtype=np.uint8)
         rgb = arr[:, :, :3].copy()
         mask = (arr[:, :, 3].astype(np.float32) / 255.0).copy()
         prepared[key] = (rgb, mask)
-    return prepared
+
+    idle_left, idle_right, idle_cx = spans["idle"]
+    idle_offset = max_left - idle_cx
+    torso_x0 = int(round((idle_offset + idle_left) * scale_ratio)) + pad_x
+    torso_x1 = int(round((idle_offset + idle_right) * scale_ratio)) + pad_x
+    torso_cx = float(max_left * scale_ratio + pad_x)
+    return prepared, (torso_x0, torso_x1, torso_cx)
 
 
 def _visibility_progress(
@@ -387,17 +468,30 @@ def build_mascot_overlay_clip(
         raise FileNotFoundError(f"mascot pack not found: {mascot_name}")
 
     vid_w, vid_h = video_size
+    normalized_pos = str(position or "bottom-right").strip().lower()
+    if normalized_pos not in {"bottom-right", "bottom-left", "bottom-center"}:
+        normalized_pos = "bottom-right"
+
+    # Mirror horizontally on bottom-right so the mascot naturally faces & points inward
+    flip_x = normalized_pos == "bottom-right"
     target_h = max(120, int(round(vid_h * max(0.10, min(0.50, float(scale))))))
-    poses = _prepare_pose_arrays(mascot_dir, target_h)
+    poses, (torso_x0, torso_x1, torso_cx) = _prepare_pose_arrays(
+        mascot_dir, target_h, flip_x=flip_x
+    )
     envelope = analyze_audio_speech_envelope(
         audio_path, sample_fps=_DEFAULT_ENVELOPE_FPS
     )
 
-    sample_rgb, sample_mask = poses["idle"]
+    sample_rgb, _ = poses["idle"]
     sprite_h, sprite_w = sample_rgb.shape[:2]
-    # Add small vertical headroom for bounce animation
-    bounce_px = max(4, int(round(target_h * 0.025)))
-    canvas_h = sprite_h + bounce_px + 4
+
+    # Anchor waist strictly flush with the bottom edge even at peak speaking bounce:
+    # at rest (bounce=0), the bottom (bounce_px + bleed_px) of the jacket sits below
+    # the bottom border; at peak bounce (bounce=bounce_px), bleed_px still anchors it
+    # cleanly to the edge so the cut-off torso NEVER floats into mid-air.
+    bounce_px = max(4, int(round(target_h * 0.022)))
+    bleed_px = max(4, int(round(target_h * 0.012)))
+    canvas_h = max(2, sprite_h - bleed_px)
     canvas_w = sprite_w
 
     empty_rgb = np.zeros((canvas_h, canvas_w, 3), dtype=np.uint8)
@@ -431,8 +525,8 @@ def build_mascot_overlay_clip(
         rgb, mask = poses[pose]
         src = mask if is_mask else rgb
         out = np.zeros_like(empty_mask if is_mask else empty_rgb)
-        # Slide up from bottom as vis goes 0 -> 1, plus bounce upward
-        slide_offset = int(round((1.0 - vis) * sprite_h))
+        # Slide up from bottom as vis goes 0 -> 1, plus bounce upward within headroom
+        slide_offset = int(round((1.0 - vis) * canvas_h))
         y_top = bounce_px - int(round(bounce)) + slide_offset
         if y_top >= canvas_h:
             return out
@@ -449,7 +543,15 @@ def build_mascot_overlay_clip(
     )
     overlay = rgb_clip.with_mask(mask_clip)
 
-    margin_x = max(16, int(round(vid_w * 0.025)))
-    pos_x = margin_x if position == "bottom-left" else max(0, vid_w - canvas_w - margin_x)
-    pos_y = max(0, vid_h - canvas_h + 10)  # Slight overlap at bottom so torso sits flush
+    margin_x = max(12, int(round(vid_w * 0.018)))
+    if normalized_pos == "bottom-center":
+        desired_x = int(round((vid_w / 2.0) - torso_cx))
+    elif normalized_pos == "bottom-left":
+        desired_x = margin_x - torso_x0
+    else:
+        desired_x = (vid_w - margin_x) - torso_x1
+
+    max_x = max(0, vid_w - canvas_w)
+    pos_x = max(0, min(max_x, desired_x))
+    pos_y = max(0, vid_h - canvas_h)
     return overlay.with_position((pos_x, pos_y))
