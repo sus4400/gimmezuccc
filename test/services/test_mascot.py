@@ -167,6 +167,30 @@ class TestMascotService(unittest.TestCase):
             0.9,
         )
 
+    def test_mascot_enabled_on_off_toggle(self):
+        # Install a sample pack in the temp mascots root
+        pack = self.root / "mascots" / "professor_geo"
+        pack.mkdir(parents=True, exist_ok=True)
+        Image.new("RGBA", (64, 64), (30, 45, 75, 255)).save(pack / "idle.png")
+
+        # Explicit OFF overrides even a populated mascot_name
+        self.assertEqual(
+            mascot.resolve_active_mascot_name(False, "professor_geo"), ""
+        )
+        # Explicit ON with empty name falls back to the first installed pack
+        self.assertEqual(
+            mascot.resolve_active_mascot_name(True, ""), "professor_geo"
+        )
+        # Explicit ON with explicit name honors that name
+        self.assertEqual(
+            mascot.resolve_active_mascot_name(True, "professor_geo"), "professor_geo"
+        )
+        # Omitted (None) keeps backward-compatible auto behavior
+        self.assertEqual(
+            mascot.resolve_active_mascot_name(None, "professor_geo"), "professor_geo"
+        )
+        self.assertEqual(mascot.resolve_active_mascot_name(None, ""), "")
+
 
 if __name__ == "__main__":
     unittest.main()

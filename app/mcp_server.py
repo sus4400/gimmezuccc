@@ -181,6 +181,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "enum": ["zoom", "static"],
                     "default": "zoom",
                 },
+                "mascot_enabled": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Toggle mascot overlay ON (true) or OFF (false). False always disables the mascot even if mascot_name is set; true uses mascot_name or defaults to the first installed mascot (e.g. professor_geo).",
+                },
                 "mascot_name": {
                     "type": "string",
                     "default": "",
@@ -295,6 +300,28 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "bgm_volume": {"type": "number", "default": 0.2},
                 "subtitle_enabled": {"type": "boolean", "default": True},
                 "video_clip_duration": {"type": "integer", "default": 5, "minimum": 1, "maximum": 15},
+                "mascot_enabled": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Toggle mascot overlay ON (true) or OFF (false).",
+                },
+                "mascot_name": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional mascot pack name from storage/mascots/ (e.g. 'professor_geo').",
+                },
+                "mascot_mode": {
+                    "type": "string",
+                    "enum": ["always", "periodic"],
+                    "default": "always",
+                },
+                "mascot_position": {
+                    "type": "string",
+                    "enum": ["bottom-right", "bottom-left", "bottom-center"],
+                    "default": "bottom-right",
+                },
+                "mascot_scale": {"type": "number", "default": 0.28},
+                "mascot_hook_seconds": {"type": "number", "default": 6.0},
                 "export_dir": {
                     "type": "string",
                     "description": "Optional local directory to copy final MP4/SRT/metadata.",
@@ -512,6 +539,9 @@ def call_tool(name: str, arguments: Mapping[str, Any] | None = None) -> dict[str
             "subtitle_enabled": bool(args.get("subtitle_enabled", False)),
             "video_clip_duration": int(args.get("video_clip_duration", 5)),
             "image_motion": str(args.get("image_motion") or "zoom"),
+            "mascot_enabled": (
+                bool(args["mascot_enabled"]) if "mascot_enabled" in args and args["mascot_enabled"] is not None else None
+            ),
             "mascot_name": str(args.get("mascot_name") or ""),
             "mascot_mode": str(args.get("mascot_mode") or "always"),
             "mascot_position": str(args.get("mascot_position") or "bottom-right"),
@@ -563,6 +593,12 @@ def call_tool(name: str, arguments: Mapping[str, Any] | None = None) -> dict[str
                 "bgm_volume",
                 "subtitle_enabled",
                 "video_clip_duration",
+                "mascot_enabled",
+                "mascot_name",
+                "mascot_mode",
+                "mascot_position",
+                "mascot_scale",
+                "mascot_hook_seconds",
                 "export_dir",
             )
             if key in args and args[key] is not None

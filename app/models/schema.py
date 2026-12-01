@@ -175,7 +175,10 @@ class VideoParams(BaseModel):
     video_script_prompt: str = Field(default="", max_length=2000)
     custom_system_prompt: str = Field(default="", max_length=8000)
 
-    # Optional audio-reactive multi-state PNGTuber mascot overlay (disabled when empty).
+    # Optional audio-reactive multi-state PNGTuber mascot overlay.
+    # mascot_enabled=False forces OFF even if mascot_name is set; True forces ON
+    # (falling back to the first installed mascot pack); None keeps auto-by-name.
+    mascot_enabled: Optional[bool] = None
     mascot_name: Optional[str] = ""
     mascot_mode: Literal["always", "periodic"] = "always"
     mascot_position: Literal["bottom-right", "bottom-left", "bottom-center"] = "bottom-right"

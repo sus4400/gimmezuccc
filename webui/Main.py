@@ -9823,6 +9823,88 @@ def _render_generation_controls(
     return start_button
 
 
+def _render_mascot_settings(panel, params):
+    """Render an explicit on/off toggle and options for the audio-reactive mascot."""
+    from app.services import mascot as mascot_service
+
+    packs = [m["name"] for m in mascot_service.list_mascots()]
+    with panel:
+        with st.container(border=True):
+            st.write("Mascot Overlay")
+            st.session_state.setdefault(
+                "mascot_enabled_checkbox",
+                _saved_ui_bool("mascot_enabled", False),
+            )
+            mascot_enabled = st.checkbox(
+                "Enable Mascot Overlay",
+                key="mascot_enabled_checkbox",
+                disabled=not packs,
+                help="Turn the audio-reactive mascot on or off for generated videos.",
+            )
+            _set_runtime_config("ui", "mascot_enabled", bool(mascot_enabled))
+            mascot_disabled = not mascot_enabled or not packs
+
+            saved_name = str(config.ui.get("mascot_name", "") or "")
+            default_name = (
+                saved_name
+                if saved_name in packs
+                else (packs[0] if packs else "")
+            )
+            selected_name = stable_selectbox(
+                "Mascot Pack",
+                options=packs or [""],
+                default_value=default_name,
+                key="mascot_name_select",
+                format_func=lambda v: "No mascot installed" if not v else v,
+                disabled=mascot_disabled,
+            )
+            if selected_name:
+                _set_runtime_config("ui", "mascot_name", selected_name)
+
+            mode_options = ["always", "periodic"]
+            saved_mode = str(config.ui.get("mascot_mode", "always") or "always")
+            selected_mode = stable_selectbox(
+                "Mascot Mode",
+                options=mode_options,
+                default_value=saved_mode if saved_mode in mode_options else "always",
+                key="mascot_mode_select",
+                disabled=mascot_disabled,
+            )
+            _set_runtime_config("ui", "mascot_mode", selected_mode)
+
+            pos_options = ["bottom-center", "bottom-right", "bottom-left"]
+            saved_pos = str(
+                config.ui.get("mascot_position", "bottom-center") or "bottom-center"
+            )
+            selected_pos = stable_selectbox(
+                "Mascot Position",
+                options=pos_options,
+                default_value=saved_pos if saved_pos in pos_options else "bottom-center",
+                key="mascot_position_select",
+                disabled=mascot_disabled,
+            )
+            _set_runtime_config("ui", "mascot_position", selected_pos)
+
+            saved_scale = float(config.ui.get("mascot_scale", 0.26) or 0.26)
+            saved_scale = max(0.14, min(0.40, saved_scale))
+            st.session_state.setdefault("mascot_scale_slider", saved_scale)
+            selected_scale = st.slider(
+                "Mascot Scale",
+                min_value=0.14,
+                max_value=0.40,
+                step=0.02,
+                key="mascot_scale_slider",
+                disabled=mascot_disabled,
+            )
+            _set_runtime_config("ui", "mascot_scale", float(selected_scale))
+
+            params.mascot_enabled = bool(mascot_enabled)
+            params.mascot_name = selected_name if mascot_enabled else ""
+            params.mascot_mode = selected_mode
+            params.mascot_position = selected_pos
+            params.mascot_scale = float(selected_scale)
+
+
 def _render_application():
     """按固定顺序渲染顶部栏、弹窗、生成表单和任务结果。"""
     _render_top_bar()
@@ -9862,6 +9944,7 @@ def _render_application():
     )
 
     _render_subtitle_settings(right_panel, params)
+    _render_mascot_settings(right_panel, params)
 
     generation_submitted = _render_generation_controls(
         params,

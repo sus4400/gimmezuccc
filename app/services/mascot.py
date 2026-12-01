@@ -81,6 +81,27 @@ def resolve_mascot_dir(mascot_name: str) -> Path | None:
     return None
 
 
+def resolve_active_mascot_name(
+    mascot_enabled: bool | None, mascot_name: str | None
+) -> str:
+    """Resolve effective mascot pack name honoring the explicit on/off toggle.
+
+    - ``mascot_enabled is False``: strictly OFF (even if ``mascot_name`` is set).
+    - ``mascot_enabled is True``: ON (uses ``mascot_name`` or first installed pack).
+    - ``mascot_enabled is None``: backward-compatible auto mode (ON iff ``mascot_name`` is set).
+    """
+    if mascot_enabled is False:
+        return ""
+    cleaned = str(mascot_name or "").strip()
+    if cleaned:
+        return cleaned
+    if mascot_enabled is True:
+        packs = list_mascots()
+        if packs:
+            return str(packs[0]["name"])
+    return ""
+
+
 # ---------------------------------------------------------------------------
 # Sprite sheet slicer with border flood-fill transparency (preserves white collar/teeth!)
 # ---------------------------------------------------------------------------

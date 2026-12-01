@@ -112,26 +112,47 @@ def _render_run_tab() -> None:
         key="wf_run_voice",
     )
 
-    mcol1, mcol2, mcol3 = st.columns(3)
-    mascot_options = [""] + [m["name"] for m in mascot_service.list_mascots()]
+    mascot_packs = [m["name"] for m in mascot_service.list_mascots()]
+    mascot_enabled = st.checkbox(
+        "Enable Mascot Overlay",
+        value=bool(template.defaults.get("mascot_enabled", False)),
+        key="wf_run_mascot_enabled",
+        disabled=not mascot_packs,
+        help="Turn the audio-reactive mascot on or off for this run.",
+    )
+    mascot_disabled = not mascot_enabled or not mascot_packs
+    mcol1, mcol2, mcol3, mcol4 = st.columns(4)
     with mcol1:
         mascot_name = st.selectbox(
-            "Mascot Overlay (Optional)",
-            options=mascot_options,
-            format_func=lambda m: "None" if not m else m,
+            "Mascot",
+            options=mascot_packs or [""],
+            format_func=lambda m: "No mascot installed" if not m else m,
             key="wf_run_mascot_name",
+            disabled=mascot_disabled,
         )
     with mcol2:
         mascot_mode = st.selectbox(
             "Mascot Mode",
             options=["always", "periodic"],
             key="wf_run_mascot_mode",
+            disabled=mascot_disabled,
         )
     with mcol3:
         mascot_position = st.selectbox(
             "Mascot Position",
-            options=["bottom-right", "bottom-center", "bottom-left"],
+            options=["bottom-center", "bottom-right", "bottom-left"],
             key="wf_run_mascot_position",
+            disabled=mascot_disabled,
+        )
+    with mcol4:
+        mascot_scale = st.slider(
+            "Mascot Scale",
+            min_value=0.14,
+            max_value=0.40,
+            value=0.26,
+            step=0.02,
+            key="wf_run_mascot_scale",
+            disabled=mascot_disabled,
         )
 
     inputs = {
@@ -141,9 +162,11 @@ def _render_run_tab() -> None:
         "video_source": video_source,
         "video_aspect": video_aspect,
         "voice_name": voice_name,
-        "mascot_name": mascot_name,
+        "mascot_enabled": mascot_enabled,
+        "mascot_name": mascot_name if mascot_enabled else "",
         "mascot_mode": mascot_mode,
         "mascot_position": mascot_position,
+        "mascot_scale": mascot_scale,
     }
 
     btn_col1, btn_col2 = st.columns(2)
