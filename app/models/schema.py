@@ -175,6 +175,13 @@ class VideoParams(BaseModel):
     video_script_prompt: str = Field(default="", max_length=2000)
     custom_system_prompt: str = Field(default="", max_length=8000)
 
+    # Optional audio-reactive multi-state PNGTuber mascot overlay (disabled when empty).
+    mascot_name: Optional[str] = ""
+    mascot_mode: Literal["always", "periodic"] = "always"
+    mascot_position: Literal["bottom-right", "bottom-left"] = "bottom-right"
+    mascot_scale: float = Field(default=0.28, ge=0.10, le=0.50, allow_inf_nan=False)
+    mascot_hook_seconds: float = Field(default=6.0, ge=0.0, le=30.0, allow_inf_nan=False)
+
 
 # The voice of /videos, /audio and /subtitle requests that leave voice_name out
 # or send it as null. Optional[str] accepts null, and a null voice_name failed

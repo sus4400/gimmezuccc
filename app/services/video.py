@@ -1940,6 +1940,41 @@ def generate_video(
             )
             clip_stack.callback(video_clip.close)
 
+        mascot_name = str(getattr(params, "mascot_name", "") or "").strip()
+        if mascot_name:
+            from app.services import mascot as mascot_service
+
+            try:
+                mascot_clip = mascot_service.build_mascot_overlay_clip(
+                    audio_path=audio_path,
+                    video_size=(video_width, video_height),
+                    duration=float(video_clip.duration or audio_clip.duration or 0.0),
+                    mascot_name=mascot_name,
+                    mode=str(getattr(params, "mascot_mode", "always") or "always"),
+                    position=str(
+                        getattr(params, "mascot_position", "bottom-right")
+                        or "bottom-right"
+                    ),
+                    scale=float(getattr(params, "mascot_scale", 0.28) or 0.28),
+                    hook_seconds=float(
+                        getattr(params, "mascot_hook_seconds", 6.0) or 6.0
+                    ),
+                )
+                clip_stack.callback(mascot_clip.close)
+                video_clip = video_effects.OpaqueCompositeVideoClip(
+                    [video_clip, mascot_clip]
+                )
+                clip_stack.callback(video_clip.close)
+                logger.info(
+                    f"applied audio-reactive mascot overlay: name={mascot_name}, "
+                    f"mode={getattr(params, 'mascot_mode', 'always')}, "
+                    f"position={getattr(params, 'mascot_position', 'bottom-right')}"
+                )
+            except Exception as exc:
+                logger.warning(
+                    f"skipping mascot overlay '{mascot_name}' due to error: {exc}"
+                )
+
         bgm_enabled = bgm_service.should_use_bgm(
             params.bgm_type, params.bgm_volume
         )

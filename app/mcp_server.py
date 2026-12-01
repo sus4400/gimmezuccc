@@ -33,6 +33,7 @@ from app.services import (  # noqa: E402
     bgm as bgm_service,
     cost_guard,
     longform as longform_service,
+    mascot as mascot_service,
     material_upload as material_upload_service,
     stock_curator,
     voice as voice_service,
@@ -180,6 +181,23 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "enum": ["zoom", "static"],
                     "default": "zoom",
                 },
+                "mascot_name": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional mascot pack name from storage/mascots/ (e.g. 'professor_geo').",
+                },
+                "mascot_mode": {
+                    "type": "string",
+                    "enum": ["always", "periodic"],
+                    "default": "always",
+                },
+                "mascot_position": {
+                    "type": "string",
+                    "enum": ["bottom-right", "bottom-left"],
+                    "default": "bottom-right",
+                },
+                "mascot_scale": {"type": "number", "default": 0.28},
+                "mascot_hook_seconds": {"type": "number", "default": 6.0},
                 "export_dir": {"type": "string"},
                 "dry_run": {"type": "boolean", "default": False},
                 "wait": {"type": "boolean", "default": False},
@@ -494,6 +512,11 @@ def call_tool(name: str, arguments: Mapping[str, Any] | None = None) -> dict[str
             "subtitle_enabled": bool(args.get("subtitle_enabled", False)),
             "video_clip_duration": int(args.get("video_clip_duration", 5)),
             "image_motion": str(args.get("image_motion") or "zoom"),
+            "mascot_name": str(args.get("mascot_name") or ""),
+            "mascot_mode": str(args.get("mascot_mode") or "always"),
+            "mascot_position": str(args.get("mascot_position") or "bottom-right"),
+            "mascot_scale": float(args.get("mascot_scale", 0.28)),
+            "mascot_hook_seconds": float(args.get("mascot_hook_seconds", 6.0)),
         }
         if args.get("export_dir"):
             inputs["export_dir"] = str(args["export_dir"])
@@ -662,6 +685,7 @@ def call_tool(name: str, arguments: Mapping[str, Any] | None = None) -> dict[str
             "total_matching_voices": len(voices),
             "bgm_files": bgm_files,
             "local_materials": local_materials,
+            "mascots": mascot_service.list_mascots(),
         }
 
     if name == "mpt_webhooks":

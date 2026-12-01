@@ -15,7 +15,12 @@ from app.models.workflow_schema import (
     WorkflowRunRequest,
     WorkflowTemplate,
 )
-from app.services import cost_guard, webhook as webhook_service, workflow as workflow_service
+from app.services import (
+    cost_guard,
+    mascot as mascot_service,
+    webhook as webhook_service,
+    workflow as workflow_service,
+)
 
 WORKFLOWS_DIALOG_KEY = "workflows_dialog_open"
 
@@ -107,6 +112,22 @@ def _render_run_tab() -> None:
         key="wf_run_voice",
     )
 
+    mcol1, mcol2 = st.columns(2)
+    mascot_options = [""] + [m["name"] for m in mascot_service.list_mascots()]
+    with mcol1:
+        mascot_name = st.selectbox(
+            "Mascot Overlay (Optional)",
+            options=mascot_options,
+            format_func=lambda m: "None" if not m else m,
+            key="wf_run_mascot_name",
+        )
+    with mcol2:
+        mascot_mode = st.selectbox(
+            "Mascot Mode",
+            options=["always", "periodic"],
+            key="wf_run_mascot_mode",
+        )
+
     inputs = {
         "video_subject": subject,
         "video_script": script,
@@ -114,6 +135,8 @@ def _render_run_tab() -> None:
         "video_source": video_source,
         "video_aspect": video_aspect,
         "voice_name": voice_name,
+        "mascot_name": mascot_name,
+        "mascot_mode": mascot_mode,
     }
 
     btn_col1, btn_col2 = st.columns(2)
