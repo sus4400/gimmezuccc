@@ -21,6 +21,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
@@ -587,6 +588,8 @@ def _search_coverr_videos(
         title = str(v.get("title") or "").strip()
         raw_tags = v.get("tags") or []
         tags = [str(t).strip() for t in raw_tags if str(t).strip()] if isinstance(raw_tags, list) else []
+        if _has_ai_tag([title, *tags]):
+            continue
         results.append(
             {
                 "source": "coverr_video",
@@ -869,6 +872,45 @@ def _search_wikimedia_videos(
     return results
 
 
+_SOURCE_FAILURE_LOCK = threading.Lock()
+_SOURCE_CONSECUTIVE_FAILURES: dict[str, int] = {}
+_SOURCE_COOLDOWN_UNTIL: dict[str, float] = {}
+_SOURCE_CIRCUIT_THRESHOLD = 3
+_SOURCE_COOLDOWN_SECONDS = 600.0
+
+
+def _is_source_in_cooldown(source: str) -> bool:
+    now = time.monotonic()
+    with _SOURCE_FAILURE_LOCK:
+        until = _SOURCE_COOLDOWN_UNTIL.get(source, 0.0)
+        if until > now:
+            return True
+        if until:
+            _SOURCE_COOLDOWN_UNTIL.pop(source, None)
+            _SOURCE_CONSECUTIVE_FAILURES.pop(source, None)
+        return False
+
+
+def _record_source_success(source: str) -> None:
+    with _SOURCE_FAILURE_LOCK:
+        _SOURCE_CONSECUTIVE_FAILURES.pop(source, None)
+        _SOURCE_COOLDOWN_UNTIL.pop(source, None)
+
+
+def _record_source_failure(source: str, term: str, exc: Exception) -> None:
+    with _SOURCE_FAILURE_LOCK:
+        count = _SOURCE_CONSECUTIVE_FAILURES.get(source, 0) + 1
+        _SOURCE_CONSECUTIVE_FAILURES[source] = count
+        if count >= _SOURCE_CIRCUIT_THRESHOLD:
+            _SOURCE_COOLDOWN_UNTIL[source] = time.monotonic() + _SOURCE_COOLDOWN_SECONDS
+            logger.warning(
+                f"stock source '{source}' failed {count} times in a row "
+                f"(last error: {exc}); pausing for {int(_SOURCE_COOLDOWN_SECONDS)}s"
+            )
+            return
+    logger.warning(f"stock search failed for source={source}, term={term!r}: {exc}")
+
+
 def _search_single(
     source: str,
     term: str,
@@ -877,53 +919,58 @@ def _search_single(
     minimum_duration: int,
     per_source: int,
 ) -> list[dict[str, Any]]:
+    if _is_source_in_cooldown(source):
+        return []
     try:
+        items: list[dict[str, Any]] = []
         if source == "pixabay_video":
-            return _search_pixabay_videos(
+            items = _search_pixabay_videos(
                 term,
                 video_aspect=video_aspect,
                 minimum_duration=minimum_duration,
                 per_source=per_source,
             )
-        if source == "pixabay_photo":
-            return _search_pixabay_photos(
+        elif source == "pixabay_photo":
+            items = _search_pixabay_photos(
                 term, video_aspect=video_aspect, per_source=per_source
             )
-        if source == "pexels_video":
-            return _search_pexels_videos(
+        elif source == "pexels_video":
+            items = _search_pexels_videos(
                 term,
                 video_aspect=video_aspect,
                 minimum_duration=minimum_duration,
                 per_source=per_source,
             )
-        if source == "pexels_photo":
-            return _search_pexels_photos(
+        elif source == "pexels_photo":
+            items = _search_pexels_photos(
                 term, video_aspect=video_aspect, per_source=per_source
             )
-        if source == "coverr_video":
-            return _search_coverr_videos(
+        elif source == "coverr_video":
+            items = _search_coverr_videos(
                 term,
                 video_aspect=video_aspect,
                 minimum_duration=minimum_duration,
                 per_source=per_source,
             )
-        if source == "unsplash_photo":
-            return _search_unsplash_photos(
+        elif source == "unsplash_photo":
+            items = _search_unsplash_photos(
                 term, video_aspect=video_aspect, per_source=per_source
             )
-        if source == "openverse_photo":
-            return _search_openverse_photos(
+        elif source == "openverse_photo":
+            items = _search_openverse_photos(
                 term, video_aspect=video_aspect, per_source=per_source
             )
-        if source == "wikimedia_video":
-            return _search_wikimedia_videos(
+        elif source == "wikimedia_video":
+            items = _search_wikimedia_videos(
                 term,
                 video_aspect=video_aspect,
                 minimum_duration=minimum_duration,
                 per_source=per_source,
             )
+        _record_source_success(source)
+        return items
     except Exception as exc:
-        logger.warning(f"stock search failed for source={source}, term={term!r}: {exc}")
+        _record_source_failure(source, term, exc)
     return []
 
 

@@ -96,7 +96,7 @@ RECOMMENDED_LLM_PROVIDERS = {
 # ``app/models/llm_provider.py``; asking the user for a key that the provider
 # never reads leaves the Skill stuck.
 KEYLESS_LLM_PROVIDERS = {
-    "ollama", "litellm", "claude_code", "kimi_code", "openai_codex", "openai_chatgpt"
+    "ollama", "litellm", "claude_code", "mcp", "kimi_code", "openai_codex", "openai_chatgpt"
 }
 CUSTOM_OPENAI_PROVIDER = "oneapi"
 

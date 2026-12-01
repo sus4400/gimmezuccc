@@ -243,7 +243,9 @@ def slice_three_pose_sheet(
         centers.append(cx)
 
     max_left = int(math.ceil(max(cx for cx in centers))) + 8
-    max_right = int(math.ceil(max(im.width - cx for im, cx in zip(cropped, centers)))) + 8
+    max_right = (
+        int(math.ceil(max(im.width - cx for im, cx in zip(cropped, centers, strict=True)))) + 8
+    )
     max_w = max_left + max_right
     max_h = max(im.height for im in cropped) + 12
 
@@ -251,7 +253,7 @@ def slice_three_pose_sheet(
     out_dir.mkdir(parents=True, exist_ok=True)
     saved: dict[str, str] = {}
 
-    for name, pose_img, cx in zip(pose_names, cropped, centers):
+    for name, pose_img, cx in zip(pose_names, cropped, centers, strict=True):
         canvas = Image.new("RGBA", (max_w, max_h), (0, 0, 0, 0))
         # Anchor torso center identically across all poses, flush to bottom edge
         paste_x = int(round(max_left - cx))
@@ -539,29 +541,42 @@ def build_mascot_overlay_clip(
         )
         return pose, vis, bounce
 
-    def _render_channel(t: float, is_mask: bool) -> np.ndarray:
+    # Cache rendered (rgb, mask) frames by (pose, y_top) to avoid allocating two
+    # full-canvas numpy arrays on every frame across 10-minute renders.
+    frame_cache: dict[tuple[str, int], tuple[np.ndarray, np.ndarray]] = {}
+    _MAX_CACHE_ENTRIES = 64
+
+    def _render_pair(t: float) -> tuple[np.ndarray, np.ndarray]:
         pose, vis, bounce = _frame_state(t)
         if vis <= 0.01:
-            return empty_mask if is_mask else empty_rgb
-        rgb, mask = poses[pose]
-        src = mask if is_mask else rgb
-        out = np.zeros_like(empty_mask if is_mask else empty_rgb)
-        # Slide up from bottom as vis goes 0 -> 1, plus bounce upward within headroom
+            return empty_rgb, empty_mask
         slide_offset = int(round((1.0 - vis) * canvas_h))
         y_top = bounce_px - int(round(bounce)) + slide_offset
         if y_top >= canvas_h:
-            return out
+            return empty_rgb, empty_mask
+
+        cache_key = (pose, y_top)
+        cached = frame_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        rgb, mask = poses[pose]
+        out_rgb = np.zeros_like(empty_rgb)
+        out_mask = np.zeros_like(empty_mask)
         src_y0 = max(0, -y_top)
         dst_y0 = max(0, y_top)
         copy_h = min(sprite_h - src_y0, canvas_h - dst_y0)
         if copy_h > 0:
-            out[dst_y0 : dst_y0 + copy_h, :, ...] = src[src_y0 : src_y0 + copy_h, :, ...]
-        return out
+            out_rgb[dst_y0 : dst_y0 + copy_h, :, :] = rgb[src_y0 : src_y0 + copy_h, :, :]
+            out_mask[dst_y0 : dst_y0 + copy_h, :] = mask[src_y0 : src_y0 + copy_h, :]
+        pair = (out_rgb, out_mask)
+        if len(frame_cache) >= _MAX_CACHE_ENTRIES:
+            frame_cache.clear()
+        frame_cache[cache_key] = pair
+        return pair
 
-    rgb_clip = VideoClip(lambda t: _render_channel(t, False), duration=duration)
-    mask_clip = VideoClip(
-        lambda t: _render_channel(t, True), is_mask=True, duration=duration
-    )
+    rgb_clip = VideoClip(lambda t: _render_pair(t)[0], duration=duration)
+    mask_clip = VideoClip(lambda t: _render_pair(t)[1], is_mask=True, duration=duration)
     overlay = rgb_clip.with_mask(mask_clip)
 
     margin_x = max(12, int(round(vid_w * 0.018)))

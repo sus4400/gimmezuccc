@@ -806,6 +806,19 @@ def _generate_response(
                     )
                 return _normalize_text_response(completed.stdout, llm_provider)
 
+            if (
+                request_timeout == LLM_CONNECTION_TEST_TIMEOUT_SECONDS
+                and prompt == "Reply with exactly: OK"
+            ):
+                from app.services import mcp_connect
+
+                ok, summary, _tools, _elapsed = mcp_connect.test_mcp_server_handshake(
+                    timeout_seconds=effective_timeout
+                )
+                if ok:
+                    return "OK"
+                raise ValueError(summary)
+
             raise ValueError(
                 "mcp: MoneyPrinterTurbo is in Inbound MCP Server mode ($0). "
                 "Let your connected MCP client (Antigravity, Claude, OpenCode, Cursor, "
@@ -971,25 +984,6 @@ def test_connection() -> tuple[bool, str, float]:
     成功状态、错误信息和请求耗时。
     """
     started_at = perf_counter()
-    runtime_app_config = config.snapshot_config_with_pending(config.app)
-    active_provider = str(
-        runtime_app_config.get("llm_provider", DEFAULT_LLM_PROVIDER_ID) or ""
-    ).strip().lower()
-    if active_provider == "mcp":
-        bridge_url = str(runtime_app_config.get("mcp_bridge_url") or "").strip()
-        cli_cmd = str(runtime_app_config.get("mcp_cli_command") or "").strip()
-        if not bridge_url and not cli_cmd:
-            from app.services import mcp_connect
-
-            ok, summary, _tools, elapsed = mcp_connect.test_mcp_server_handshake(
-                timeout_seconds=LLM_CONNECTION_TEST_TIMEOUT_SECONDS
-            )
-            if ok:
-                logger.info(f"mcp connection test succeeded ({summary}), elapsed: {elapsed:.2f}s")
-                return True, "", elapsed
-            logger.warning(f"mcp connection test failed: {summary}")
-            return False, summary, elapsed
-
     response = _generate_response(
         prompt="Reply with exactly: OK",
         request_timeout=LLM_CONNECTION_TEST_TIMEOUT_SECONDS,

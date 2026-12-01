@@ -80,6 +80,48 @@ class TestLongformStitcher(unittest.TestCase):
         self.assertTrue(Path(result["youtube_chapters_file"]).is_file())
         self.assertTrue(Path(result["manifest_file"]).is_file())
 
+    def test_stitch_chapters_rejects_mismatched_resolutions(self):
+        ch_landscape = self.root / "ch_landscape.mp4"
+        ch_portrait = self.root / "ch_portrait.mp4"
+        ffmpeg = utils.get_ffmpeg_binary()
+        for path, size in ((ch_landscape, "320x180"), (ch_portrait, "180x320")):
+            subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color=c=blue:s={size}:d=1:r=24",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=44100:cl=stereo:d=1",
+                    "-shortest",
+                    "-c:v",
+                    "libx264",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "aac",
+                    str(path),
+                ],
+                check=True,
+                capture_output=True,
+            )
+        with self.assertRaises(ValueError):
+            longform.stitch_chapters(
+                chapters=[
+                    {"title": "A", "video_path": str(ch_landscape)},
+                    {"title": "B", "video_path": str(ch_portrait)},
+                ],
+                output_name="mismatch_test",
+                output_dir=str(self.root / "out_mismatch"),
+            )
+
     def test_download_stock_photo_prescales_4k_to_1080p_margin(self):
         buf = io.BytesIO()
         Image.new("RGB", (4000, 6000), (40, 80, 120)).save(buf, format="JPEG")

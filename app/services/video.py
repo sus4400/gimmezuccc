@@ -470,13 +470,40 @@ def _write_videofile_with_codec_fallback(
                 )
 
     effective_codec = _get_effective_video_codec(codec)
+    # Hardware encoders like AMD h264_amf reject odd dimensions or tiny frames
+    # (<128x128) and can emit truncated MP4s without a moov atom. Fall back to
+    # libx264 for this clip alone without globally disabling GPU encoding.
+    clip_w = int(getattr(clip, "w", 0) or 0)
+    clip_h = int(getattr(clip, "h", 0) or 0)
+    if effective_codec == "h264_amf" and (
+        (clip_w and clip_w < 128)
+        or (clip_h and clip_h < 128)
+        or (clip_w % 2 != 0)
+        or (clip_h % 2 != 0)
+    ):
+        clip.write_videofile(output_file, codec=_DEFAULT_VIDEO_CODEC, **kwargs)
+        return _DEFAULT_VIDEO_CODEC
+
     codec_kwargs = dict(kwargs)
     # MoviePy defaults to preset="medium", which libx264 accepts but AMD's
     # h264_amf rejects with "Error setting option preset to value medium".
-    if effective_codec == "h264_amf" and "preset" not in codec_kwargs:
-        codec_kwargs["preset"] = "balanced"
+    # Also cap AMD AMF's unconstrained default (~18-20 Mbps) to YouTube-grade
+    # 1080p VBR (~6 Mbps avg / 9 Mbps peak) unless the caller sets rate control.
+    if effective_codec == "h264_amf":
+        if "preset" not in codec_kwargs:
+            codec_kwargs["preset"] = "balanced"
+        existing_params = list(codec_kwargs.get("ffmpeg_params") or [])
+        if not any(flag in existing_params for flag in ("-rc", "-b:v", "-qp_i", "-crf")):
+            existing_params.extend(["-rc", "vbr_peak", "-b:v", "6M", "-maxrate", "9M"])
+            codec_kwargs["ffmpeg_params"] = existing_params
     try:
         clip.write_videofile(output_file, codec=effective_codec, **codec_kwargs)
+        if effective_codec != _DEFAULT_VIDEO_CODEC and (
+            not os.path.isfile(output_file) or os.path.getsize(output_file) == 0
+        ):
+            raise RuntimeError(
+                f"hardware codec {effective_codec} produced an empty output file"
+            )
         return effective_codec
     except Exception as exc:
         if effective_codec == _DEFAULT_VIDEO_CODEC:

@@ -27,6 +27,7 @@ from app.utils import utils
 
 _SLUG_CLEAN_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)")
+_VIDEO_RES_RE = re.compile(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})(?:\s|\[|,|$)")
 
 
 def _format_youtube_timestamp(seconds: float) -> str:
@@ -38,11 +39,11 @@ def _format_youtube_timestamp(seconds: float) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
-def probe_media_duration(file_path: str) -> float:
-    """Probe media duration in seconds using FFmpeg (no separate ffprobe required)."""
+def probe_media_info(file_path: str) -> tuple[float, tuple[int, int] | None]:
+    """Probe (duration_seconds, (width, height) | None) using FFmpeg."""
     ffmpeg = utils.get_ffmpeg_binary()
     if not ffmpeg:
-        return 0.0
+        return 0.0, None
     try:
         res = subprocess.run(
             [ffmpeg, "-hide_banner", "-i", str(file_path)],
@@ -50,13 +51,26 @@ def probe_media_duration(file_path: str) -> float:
             text=True,
             timeout=20,
         )
-        match = _DURATION_RE.search(res.stderr or "")
+        stderr = res.stderr or ""
+        duration = 0.0
+        match = _DURATION_RE.search(stderr)
         if match:
             h, m, s = int(match.group(1)), int(match.group(2)), float(match.group(3))
-            return h * 3600.0 + m * 60.0 + s
+            duration = h * 3600.0 + m * 60.0 + s
+        resolution: tuple[int, int] | None = None
+        res_match = _VIDEO_RES_RE.search(stderr)
+        if res_match:
+            resolution = (int(res_match.group(1)), int(res_match.group(2)))
+        return duration, resolution
     except Exception as exc:
-        logger.warning(f"failed to probe duration for {file_path}: {exc}")
-    return 0.0
+        logger.warning(f"failed to probe media info for {file_path}: {exc}")
+    return 0.0, None
+
+
+def probe_media_duration(file_path: str) -> float:
+    """Probe media duration in seconds using FFmpeg (no separate ffprobe required)."""
+    duration, _ = probe_media_info(file_path)
+    return duration
 
 
 def _ffmpeg_concat_escape(path_str: str) -> str:
@@ -99,6 +113,7 @@ def stitch_chapters(
         raise RuntimeError("ffmpeg binary is not available")
 
     normalized_chapters: list[dict[str, Any]] = []
+    expected_res: tuple[int, int] | None = None
     for idx, entry in enumerate(chapters, start=1):
         if isinstance(entry, str):
             vpath = entry.strip()
@@ -110,13 +125,23 @@ def stitch_chapters(
             raise ValueError(f"invalid chapter item at index {idx}")
         if not vpath or not os.path.isfile(vpath):
             raise FileNotFoundError(f"chapter {idx} video not found: {vpath}")
-        duration = probe_media_duration(vpath)
+        duration, resolution = probe_media_info(vpath)
+        if resolution is not None:
+            if expected_res is None:
+                expected_res = resolution
+            elif resolution != expected_res:
+                raise ValueError(
+                    f"chapter {idx} resolution {resolution[0]}x{resolution[1]} does not match "
+                    f"chapter 1 resolution {expected_res[0]}x{expected_res[1]} "
+                    f"(lossless stitch requires matching dimensions)"
+                )
         normalized_chapters.append(
             {
                 "index": idx,
                 "title": title,
                 "video_path": os.path.abspath(vpath),
                 "duration": round(duration, 2),
+                "resolution": f"{resolution[0]}x{resolution[1]}" if resolution else None,
             }
         )
 
@@ -169,6 +194,12 @@ def stitch_chapters(
         temp_out = dest_dir / f".{slug}-{uuid4().hex[:6]}.mp4"
         if resolved_bgm:
             vol = max(0.01, min(1.0, float(bgm_volume)))
+            fade_dur = min(2.5, max(0.5, offset * 0.1)) if offset > 2.0 else 0.0
+            bgm_chain = f"[1:a]volume={vol:.3f}"
+            if fade_dur > 0 and offset > fade_dur:
+                fade_start = max(0.0, offset - fade_dur)
+                bgm_chain += f",afade=t=out:st={fade_start:.2f}:d={fade_dur:.2f}"
+            bgm_chain += "[ba]"
             cmd = [
                 ffmpeg,
                 "-y",
@@ -188,8 +219,8 @@ def stitch_chapters(
                 "-filter_complex",
                 (
                     f"[0:a]volume=1.0[va];"
-                    f"[1:a]volume={vol:.3f}[ba];"
-                    f"[va][ba]amix=inputs=2:duration=first:dropout_transition=2[aout]"
+                    f"{bgm_chain};"
+                    f"[va][ba]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[aout]"
                 ),
                 "-map",
                 "0:v",

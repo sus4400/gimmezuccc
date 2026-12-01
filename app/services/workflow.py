@@ -993,6 +993,9 @@ def start_workflow_run(
                 "workflow_id": existing.workflow_id,
                 "task_id": existing.task_id,
                 "status": existing.status,
+                "artifacts": dict(existing.artifacts),
+                "videos": list(existing.artifacts.get("videos") or []),
+                "error": existing.error,
                 "deduplicated": True,
             }
 
@@ -1048,6 +1051,9 @@ def start_workflow_run(
         "workflow_id": run.workflow_id,
         "task_id": run.task_id,
         "status": run.status,
+        "artifacts": dict(run.artifacts),
+        "videos": list(run.artifacts.get("videos") or []),
+        "error": run.error,
         "cost_policy": run.cost_policy,
         "cost_report": run.cost_report,
         "deduplicated": False,
