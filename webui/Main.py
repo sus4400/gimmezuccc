@@ -1467,10 +1467,7 @@ def _render_task_video_preview():
     st.video(preview_file)
 
 
-@st.fragment(run_every="2s")
-def _render_task_manager_entry():
-    # 任务可能由当前页面或其它页面触发生成。入口单独用 fragment 定时刷新，
-    # 只更新任务数量和 popover 内容，不打断主页面表单输入。
+def _render_task_manager_entry_body():
     key = f"task_manager_popover_{st.session_state.get('task_manager_popover_nonce', 0)}"
     # macOS 首次读取文稿目录可能等待系统授权，用户打开任务列表时再读取历史。
     defer_history = is_desktop and sys.platform == "darwin"
@@ -1491,6 +1488,13 @@ def _render_task_manager_entry():
         if not defer_history or panel.open:
             with panel:
                 _render_task_manager_panel(task_summaries)
+
+
+@st.fragment(run_every="2s")
+def _render_task_manager_entry():
+    # 任务可能由当前页面或其它页面触发生成。入口单独用 fragment 定时刷新，
+    # 只更新任务数量和 popover 内容，不打断主页面表单输入。
+    _render_task_manager_entry_body()
 
 
 def _load_task_restore_payload(task_id):
@@ -1841,10 +1845,17 @@ def _render_top_bar():
             gap="small",
         )
 
+    modal_dialog_open = bool(
+        st.session_state.get("settings_dialog_open", False)
+        or st.session_state.get(workflows_ui.WORKFLOWS_DIALOG_KEY, False)
+    )
+
     with brand_col:
         update_snapshot = version_checker.poll_available_update(config.project_version)
         if update_snapshot.complete:
             _render_brand(update_snapshot.available_version)
+        elif modal_dialog_open:
+            _render_brand()
         else:
             _render_pending_version_check()
 
@@ -1857,7 +1868,12 @@ def _render_top_bar():
             gap="small",
             width="stretch",
         ):
-            _render_task_manager_entry()
+            # Pause 2s background polling while Settings/Workflows modal is open so
+            # fragment ticks cannot interrupt open dropdowns or tab switches inside st.dialog.
+            if modal_dialog_open:
+                _render_task_manager_entry_body()
+            else:
+                _render_task_manager_entry()
 
             st.button(
                 "Workflows",
@@ -3554,9 +3570,9 @@ def _render_general_settings(settings):
     for section, title, icon, target in cards:
         labels = llm_labels if section == "llm" else material_labels
         active = (
-            settings.get("llm_provider", DEFAULT_LLM_PROVIDER_ID)
+            str(settings.get("llm_provider") or DEFAULT_LLM_PROVIDER_ID).strip().lower()
             if section == "llm"
-            else settings.get("video_source", "pexels")
+            else str(settings.get("video_source") or "pexels").strip().lower()
         )
         is_active_category = section == "llm" or active in VIDEO_SOURCE_GROUPS[section]
         options = configured[section]
@@ -3581,7 +3597,7 @@ def _render_general_settings(settings):
             )
         with st.container(border=True):
             st.subheader(f":material/{icon}: {tr(title)}")
-            if is_active_category and active in options:
+            if is_active_category and active and (active in options or active in labels):
                 st.caption(
                     tr("Active Provider").format(
                         provider=labels.get(active, str(active))
@@ -3602,7 +3618,6 @@ def _render_general_settings(settings):
                 options=options,
                 key=widget_key,
                 format_func=labels.get,
-                index=None,
                 on_change=_remember_settings_selection,
                 args=(memory_key, widget_key),
             )
@@ -4640,9 +4655,11 @@ def _render_settings_dialog():
                     provider.provider_id: get_llm_provider_label(provider)
                     for provider in LLM_PROVIDER_REGISTRY
                 }
-                saved_llm_provider = app_settings.get(
-                    "llm_provider", DEFAULT_LLM_PROVIDER_ID
-                ).lower()
+                saved_llm_provider = (
+                    str(app_settings.get("llm_provider") or DEFAULT_LLM_PROVIDER_ID)
+                    .strip()
+                    .lower()
+                )
                 if saved_llm_provider not in llm_provider_ids:
                     saved_llm_provider = DEFAULT_LLM_PROVIDER_ID
 
@@ -5018,12 +5035,6 @@ def _render_settings_dialog():
                             kimi_code_oauth.resolve_region(st_llm_base_url), tr
                         )
 
-                if llm_provider == "mcp" and middle_config_panel.open:
-                    from webui.mcp_connect import render_mcp_connect_panel
-
-                    with llm_form_panel.container():
-                        render_mcp_connect_panel()
-
                 if llm_form_panel.button(
                     tr("Test LLM Connection"),
                     key="test_llm_connection_button",
@@ -5062,6 +5073,11 @@ def _render_settings_dialog():
                             )
                         )
 
+                if llm_provider == "mcp" and middle_config_panel.open:
+                    from webui.mcp_connect import render_mcp_connect_panel
+
+                    render_mcp_connect_panel()
+
         # 右侧面板 - API 密钥设置
         with right_config_panel:
             if right_config_panel.open:
@@ -5093,7 +5109,8 @@ def _render_settings_dialog():
                     provider_key = localized_widget_key(
                         f"settings_material_provider_{group}_select"
                     )
-                    st.session_state[provider_key] = default_provider
+                    if st.session_state.get(provider_key) not in providers:
+                        st.session_state[provider_key] = default_provider
                     with st.container(border=True):
                         st.subheader(tr(title_key))
                         st.caption(tr(help_key))

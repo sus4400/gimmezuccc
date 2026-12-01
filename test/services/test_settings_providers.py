@@ -103,6 +103,13 @@ def test_claude_missing_explicit_cli_is_not_configured(tmp_path):
     )
 
 
+def test_mcp_is_configured_when_selected_as_active_provider():
+    assert "mcp" not in settings_providers.configured_llm_providers({}, OAUTH)
+    assert "mcp" in settings_providers.configured_llm_providers(
+        {"llm_provider": "mcp"}, OAUTH
+    )
+
+
 @pytest.mark.parametrize("provider_id", OAUTH)
 def test_subscription_readiness_requires_cached_local_authorization(provider_id):
     values = {f"{provider_id}_model_name": "chosen-model"}
